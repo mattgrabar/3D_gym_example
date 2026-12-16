@@ -2,7 +2,6 @@ import * as store from './store.js';
 
 const $ = id => document.getElementById(id);
 const admin = new URLSearchParams(location.search).get('admin') === '1';
-const local = store.mode === 'local';
 let scene, defaults, layout, selected, editing = false, dirty = false, draft = false, busy = false;
 let currentMode = 'overview';
 const fields = ['coordX','coordZ','rotation'].map($);
@@ -36,18 +35,16 @@ function change(id, transform) {
   say('Есть несохранённые изменения.');
   editorButtons();
 }
-async function refresh(editor) {
+async function refresh() {
   const published = await store.loadPublished();
-  editing = Boolean(admin && editor);
+  editing = admin;
   const saved = editing ? await store.loadDraft() : null;
   layout = {...structuredClone(defaults),...structuredClone(saved?.layout || published?.layout || {})};
   dirty = false; draft = Boolean(saved);
   scene.setLayout(layout); scene.setEditor?.(editing);
   showMode(editing ? 'overview' : currentMode);
   $('editorBody').hidden = !editing;
-  $('loginForm').hidden = !admin || editing || local;
   $('firstPerson').disabled = editing;
-  $('signOut').hidden = local;
   select(Object.keys(defaults)[0]);
   if (editing) scene.select?.(selected);
   editorButtons();
@@ -66,7 +63,7 @@ async function start(){
   if (admin) {
     $('headline').innerHTML = 'Редактор зала<span>.</span>';
     $('subtitle').textContent = 'Сохраните рабочую версию отдельно и опубликуйте, когда будете готовы.';
-    $('storageNote').textContent = local ? 'Демо: черновик и публикация доступны только в этом браузере. Для общей ссылки нужно настроить Supabase.' : 'Публикация изменит расстановку для всех посетителей. Черновик видит только редактор.';
+    $('storageNote').textContent = 'Демо: черновик и публикация доступны только в этом браузере.';
   }
   const {createScene, equipment, zones} = await import('./scene.js');
   defaults = Object.fromEntries(equipment.map(({id,x,z,rotation=0}) => [id,{x,z,rotation}]));
@@ -111,19 +108,12 @@ async function start(){
   });
   $('publish').onclick=()=>action(async()=>{
     await store.publishDraft();
-    say(local?'Опубликовано в этом браузере. Откройте «3D-тур» для проверки.':'Опубликовано. Посетители увидят новую расстановку по прежней ссылке.');
+    say('Опубликовано в этом браузере. Откройте «3D-тур» для проверки.');
   });
-  $('loginForm').onsubmit=e=>{
-    e.preventDefault();
-    const data=new FormData(e.target);
-    return action(async()=>{await refresh(await store.signIn(data.get('email'),data.get('password')));e.target.reset();say('');});
-  };
-  $('signOut').onclick=()=>action(async()=>{await store.signOut();await refresh(null);say('Вы вышли.');});
-  let editor=null;
-  try { if(admin) editor=await store.getEditor(); await refresh(editor); }
+  try { await refresh(); }
   catch(e){
     scene.setLayout(defaults);
-    if(admin){say(e?.message||'Хранилище недоступно.');$('loginForm').hidden=local;}
+    if(admin) say(e?.message||'Хранилище недоступно.');
     else $('sceneHint').textContent='Хранилище недоступно. Показана исходная планировка.';
   }
 }

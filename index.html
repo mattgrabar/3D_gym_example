@@ -1,16 +1,16 @@
-<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>ORBITA GYM · 3D-тур</title><link rel="stylesheet" href="./style.css"></head><body>
-<header><a class="brand" id="tourLink" href="./"><strong>O</strong> ORBITA<span>GYM</span></a><nav><a href="./">3D-тур</a><a href="./?admin=1" id="adminLink">Редактор</a></nav></header>
-<main><div class="overline">● ИНТЕРАКТИВНЫЙ КОНЦЕПТ</div><h1 id="headline">Зал в 3D<span>.</span></h1><p id="subtitle">Выберите зону или точку на плане, чтобы осмотреть зал изнутри.</p>
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Prime Gym · 3D-тур</title><link rel="stylesheet" href="./style.css"></head><body>
+<header><a class="brand" id="tourLink" href="./"><strong aria-hidden="true">3D</strong> Prime<span>Gym</span></a><nav><a href="./">3D-тур</a><a href="./?admin=1" id="adminLink">Редактор</a></nav></header>
+<main><div class="overline">● НЕОФИЦИАЛЬНАЯ 3D-РЕКОНСТРУКЦИЯ</div><h1 id="headline">Prime Gym в 3D<span>.</span></h1><p id="subtitle">Гомель, проспект Победы, 2. Силовая зона восстановлена приблизительно по открытой фотографии. Размеры и расстановка могут отличаться.</p>
 <div class="workbench"><section class="viewport" aria-label="Интерактивная 3D-модель зала">
 <canvas id="scene" tabindex="0" aria-label="Модель спортивного зала"></canvas>
 <div class="scene-top"><strong id="modeFlag">ОБЗОР СВЕРХУ</strong><div><button id="overview" aria-pressed="true">▧ План</button> <button id="firstPerson" aria-pressed="false">◎ Внутри</button></div></div>
 <div class="touch-controls" hidden aria-label="Передвижение"><button data-move="forward" aria-label="Вперёд">↑</button><button data-move="left" aria-label="Влево">←</button><button data-move="back" aria-label="Назад">↓</button><button data-move="right" aria-label="Вправо">→</button></div>
 <div id="sceneHint">Нажмите на пол, чтобы перейти в выбранную точку</div><p id="sceneError" hidden role="alert"></p></section>
-<aside aria-label="Управление туром"><div id="tourPanel"><div class="overline">НАВИГАЦИЯ</div><h2>Зоны зала</h2><p>Перейдите прямо к нужной зоне.</p><div id="zones" class="zones"></div></div>
+<aside aria-label="Управление туром"><div id="tourPanel"><div class="overline">НАВИГАЦИЯ</div><h2>Точки обзора</h2><p>Выберите, с какой точки осмотреть зал.</p><div id="zones" class="zones"></div></div>
 <div id="editorPanel" hidden><div class="overline">УПРАВЛЕНИЕ</div><h2>Расстановка</h2><div id="storageNote" class="note"></div>
-<form id="loginForm" hidden><label>Почта<input type="email" name="email" autocomplete="username" required></label><label>Пароль<input type="password" name="password" autocomplete="current-password" required></label><button class="primary" type="submit">Войти</button></form>
+
 <div id="editorBody" hidden><p>Выберите тренажёр на плане или в списке. Перетащите его либо введите координаты.</p><label>Тренажёр<select id="objects"></select></label>
 <div class="fields"><label>X, м<input id="coordX" type="number" step="0.1"></label><label>Z, м<input id="coordZ" type="number" step="0.1"></label><label>Угол, °<input id="rotation" type="number" step="5"></label></div>
-<div class="editor-buttons"><button id="saveDraft">Сохранить черновик</button><button id="publish" class="primary">Опубликовать черновик</button><button id="signOut" hidden>Выйти</button></div></div><p id="status" role="status" aria-live="polite"></p></div></aside></div>
-<footer><span>ORBITA GYM · 3D-КОНЦЕПТ</span><span>Демонстрационная планировка, не обмер реального зала</span></footer></main>
+<div class="editor-buttons"><button id="saveDraft">Сохранить черновик</button><button id="publish" class="primary">Опубликовать черновик</button></div></div><p id="status" role="status" aria-live="polite"></p></div></aside></div>
+<footer><span>Prime Gym · 3D-КОНЦЕПТ</span><span>Независимый прототип. Не официальный тур клуба.</span><span>Источники: <a href="https://primegym.taplink.ws/">Prime Gym</a> · <a href="https://yandex.by/maps/org/prime_gym/206412118011/">Фото на Яндекс Картах</a></span></footer></main>
 <script type="module" src="./app.js"></script></body></html>
