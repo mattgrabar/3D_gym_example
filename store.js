@@ -1,5 +1,5 @@
 export const mode = 'local';
-const key = 'primeGym.reference.pobedy2.v1.';
+const key = 'primeGym.hall12x20.v2.';
 const read = stage => JSON.parse(localStorage.getItem(key + stage) || 'null');
 function write(stage, layout) {
   const item = {layout, updatedAt: new Date().toISOString()};

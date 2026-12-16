@@ -13,11 +13,13 @@ function editorButtons(){
 function showMode(mode) {
   currentMode = mode;
   const walking = mode === 'tour';
+  $('menu').hidden=!walking;
+  $('scene').closest('.viewport').classList.toggle('walking',walking);
   $('modeFlag').textContent = walking ? 'ВИД ИЗНУТРИ' : editing ? 'РЕДАКТОР ПЛАНА' : 'ОБЗОР СВЕРХУ';
   $('overview').setAttribute('aria-pressed',String(!walking));
   $('firstPerson').setAttribute('aria-pressed',String(walking));
   document.querySelector('.touch-controls').hidden = !walking || !scene?.setControls;
-  $('sceneHint').textContent = walking ? 'WASD или стрелки · мышь / свайп для обзора' : editing ? 'Выберите тренажёр и перетащите его по полу' : 'Нажмите на пол, чтобы перейти в выбранную точку';
+  $('sceneHint').textContent = walking ? 'WASD или стрелки · мышь для обзора · Esc для паузы' : editing ? 'Выберите тренажёр и перетащите его по полу' : 'Нажмите на пол, чтобы перейти в выбранную точку';
 }
 function select(id) {
   if (!id || !layout?.[id]) return;
@@ -67,11 +69,46 @@ async function start(){
   }
   const {createScene, equipment, zones} = await import('./scene.js');
   defaults = Object.fromEntries(equipment.map(({id,x,z,rotation=0}) => [id,{x,z,rotation}]));
-  scene = createScene($('scene'),{onSelect: select,onChange:change,onModeChange:showMode});
+  scene = await createScene($('scene'),{
+    onSelect:select,onChange:change,onModeChange:showMode,
+    onHint:text=>$('sceneHint').textContent=text,
+    onPause:flag=>{
+      $('pause').hidden=!flag;
+      if(flag){resetStick();$('resume').focus({preventScroll:true});}
+    },
+    onProgress:n=>$('progress').textContent=n===100?'Подготавливаем материалы…':'Загружаем зал · '+n+'%'
+  });
+  $('progress').hidden=true;
+  const panel=$('scene').closest('.viewport');
+  $('expand').hidden=!(panel.requestFullscreen&&document.fullscreenEnabled);
+  $('expand').onclick=async()=>{
+    try{
+      if(document.fullscreenElement)await document.exitFullscreen();
+      else await panel.requestFullscreen();
+    }catch{ $('sceneHint').textContent='Браузер не разрешил полноэкранный режим.'; }
+  };
+  document.addEventListener('fullscreenchange',()=>{
+    const active=!!document.fullscreenElement;
+    $('expand').setAttribute('aria-pressed',String(active));
+    $('expand').setAttribute('aria-label',active?'Выйти из полноэкранного режима':'Во весь экран');
+  });
+  const applyGain=()=>{
+    scene.sensitivity($('gain').valueAsNumber/100);
+    $('gainLabel').value=$('gain').value+'%';
+  };
+  try{$('gain').value=localStorage.getItem('primeGym.gain')||100;}catch{}
+  applyGain();
+  $('gain').oninput=()=>{
+    applyGain();
+    try{localStorage.setItem('primeGym.gain',$('gain').value);}catch{}
+  };
+  $('menu').onclick=()=>scene.pause(true);
+  $('resume').onclick=()=>scene.pause(false);
+  $('leave').onclick=()=>scene.setMode('overview');
   scene.setMode('overview');
   showMode('overview');
   const enterTour = (id, event) => {
-    scene.goTo(id); showMode('tour');
+    scene.goTo(id); panel.scrollIntoView({block:'nearest'});
     if (event.pointerType !== 'touch') $('scene').focus({preventScroll:true});
   };
   zones.forEach(({id,name},i) => {
@@ -88,18 +125,36 @@ async function start(){
   fields.forEach((f,i)=>f.addEventListener('change',()=>{
     const n=f.valueAsNumber;
     if (!selected || !Number.isFinite(n)) {select(selected);return;}
-    const limit=i===0 ? 10.65 : 7.6;
-    const v=i===2 ? (n%360)*Math.PI/180 : Math.min(limit,Math.max(-limit,n));
-    change(selected,{[['x','z','rotation'][i]]:v}); scene.setLayout(layout); scene.select?.(selected);
+    const v=i===2?(n%360)*Math.PI/180:n;
+    const pose={...layout[selected],[['x','z','rotation'][i]]:v};
+    if(!scene.update(selected,pose)){
+      select(selected);say('Нет места. Проверьте границы зала и соседние тренажёры.');
+    }
   }));
   $('overview').onclick=()=>{scene.setMode('overview');showMode('overview');};
   $('firstPerson').onclick=event=>enterTour(zones[0].id,event);
-  const move = {};
-  document.querySelectorAll('[data-move]').forEach(b=>{
-    const update=value=>{move[b.dataset.move]=value;scene.setControls?.(move);};
-    b.addEventListener('pointerdown',e=>{b.setPointerCapture(e.pointerId);update(true);});
-    for(const ev of ['pointerup','pointercancel','lostpointercapture'])b.addEventListener(ev,()=>update(false));
-  });
+  const stick=$('stick'),thumb=stick.firstElementChild;
+  let finger=null;
+  function resetStick(){
+    finger=null;thumb.style.transform='';scene.setControls(0,0);
+  }
+  function steer(e){
+    if(finger!==e.pointerId)return;
+    const rect=stick.getBoundingClientRect();
+    const x=e.clientX-rect.left-rect.width/2,z=e.clientY-rect.top-rect.height/2;
+    const limit=rect.width*.31,scale=Math.max(limit,Math.hypot(x,z));
+    thumb.style.transform='translate('+x*limit/scale+'px,'+z*limit/scale+'px)';
+    scene.setControls(x/scale,z/scale);
+  }
+  stick.onpointerdown=e=>{
+    if(finger!==null)return;
+    finger=e.pointerId;stick.setPointerCapture(finger);steer(e);
+  };
+  stick.onpointermove=steer;
+  for(const name of ['pointerup','pointercancel','lostpointercapture']){
+    stick.addEventListener(name,e=>{if(finger===e.pointerId)resetStick();});
+  }
+  window.addEventListener('blur',resetStick);
   $('saveDraft').onclick=()=>action(async()=>{
     const snapshot=structuredClone(layout);
     await store.saveDraft(snapshot); draft=true;
@@ -118,6 +173,6 @@ async function start(){
   }
 }
 start().catch(e=>{
-  console.error(e); $('sceneError').hidden=false;
+  $('progress').hidden=true; console.error(e); $('sceneError').hidden=false;
   $('sceneError').textContent='3D-модель не удалось загрузить. Откройте страницу в браузере с поддержкой WebGL.';
 });
