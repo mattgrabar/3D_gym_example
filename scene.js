@@ -11,7 +11,7 @@ const entry=(id,name,x,z,rotation=0)=>({id,name,x,z,rotation});
 export const equipment=[
   ...[-5.2,-1.7,2,5.7].map((x,i)=>entry('rack-'+i,'Силовая рама '+(i+1),x,-4.95)),
   ...[-5.2,-1.7,2,5.7].map((x,i)=>entry('bench-'+i,'Скамья '+(i+1),x,-1.8)),
-  ...[-3.4,.15,3.8].map((x,i)=>entry('machine-'+i,'Блочный тренажёр '+(i+1),x,2.1,Math.PI)),
+  ...[-3.4,.15,3.8].map((x,i)=>entry('machine-'+i,['Верхняя тяга','Горизонтальная тяга','Рычажный жим'][i],x,2.1,Math.PI)),
   entry('dumbbells','Стойка с гантелями',-5.8,-6.65), entry('plates','Стойка с дисками',5.9,-6.6)
 ];
 
@@ -66,33 +66,196 @@ export function createScene(canvas,{onChange=()=>{},onSelect=()=>{},onModeChange
   for(const e of equipment){
     const g=new T.Group();g.userData.id=e.id;scene.add(g);map.set(e.id,g);groups.push(g);
     const B=(x,y,z,a,h,d,m)=>box(x,y,z,a,h,d,m,g),C=(x,y,z,r,h,m,axis)=>cyl(x,y,z,r,h,m,g,axis);
+    const L=(a,b,r,m)=>line(a,b,r,m,g);
+    const beam=(a,b,w,d,m)=>{
+      const start=new T.Vector3().fromArray(a),delta=new T.Vector3().fromArray(b).sub(start);
+      const mid=start.addScaledVector(delta,.5);
+      const o=B(mid.x,mid.y,mid.z,w,delta.length(),d,m);
+      o.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),delta.normalize());return o;
+    };
+    const bolt=(x,y,z,axis='z')=>C(x,y,z,.017,.027,chrome,axis);
+    const index=Number(e.id.split('-').at(-1));
     if(e.id.startsWith('rack')){
+      const frame=index===2?metal:red;
       for(const x of [-.78,.78])for(const z of [-.59,.59]){
-        B(x,1.15,z,.10,2.30,.10,e.id==='rack-2'?metal:red);
-        B(x,.035,z,.26,.07,.29,black);for(let y=.63;y<2.1;y+=.105)B(x,y,z+.055,.035,.038,.007,black);
+        B(x,1.15,z,.10,2.30,.10,frame);
+        B(x,.035,z,.26,.07,.29,black);
+        for(const q of [-1,1])bolt(x+q*.087,.077,z,'y');
+        for(let y=.63;y<2.1;y+=.105)B(x,y,z+.055,.032,.031,.007,black);
       }
-      for(const x of [-.78,.78])B(x,2.26,0,.10,.11,1.28,metal);
+      for(const x of [-.78,.78]){
+        B(x,2.26,0,.10,.11,1.28,metal);
+        B(x,.13,0,.11,.14,1.30,frame);
+        B(x,.79,0,.098,.105,1.24,metal);
+        B(x,.89,.53,.157,.29,.12,black);
+        B(x,1.25,.56,.14,.21,.195,black);
+        bolt(x,1.25,.664);
+        L([x,1.98,-.53],[x,2.25,-.28],.036,frame);
+        C(x,.69,-.76,.020,.31,chrome,'z');
+        C(x,.69,-.73,.145,.072,index%2?red:metal,'z');
+      }
       for(const z of [-.6,.6])B(0,2.26,z,1.63,.085,.085,metal);
-      C(0,1.25,.44,.022,2.08,chrome,'x');
-      for(const q of [-1,1]){C(q*.94,1.25,.44,.232,.088,red,'x');C(q*1.04,1.25,.44,.145,.05,metal,'x');}
+      C(0,2.16,.63,.025,1.63,chrome,'x');
+      for(const x of [-.49,.49])C(x,2.16,.63,.030,.26,rubber,'x');
+      C(0,1.25,.63,.022,2.12,chrome,'x');
+      for(const q of [-1,1]){
+        C(q*.45,1.25,.63,.024,.20,metal,'x');
+        C(q*.95,1.25,.63,.222,.063,red,'x');
+        C(q*1.01,1.25,.63,.16,.056,index%2?red:metal,'x');
+        C(q*1.062,1.25,.63,.042,.024,chrome,'x');
+      }
     }else if(e.id.startsWith('bench')){
+      const tilt=[.14,.42,.25,.085][index];
       B(0,.15,0,.13,.12,1.1,red);
-      for(const z of [-.47,.47]){B(0,.21,z,.10,.39,.09,red);B(0,.045,z,.61,.09,.13,metal);}
-      const back=B(0,.48,-.17,.33,.13,.92,rubber);back.rotation.x=.15;B(0,.42,.48,.30,.11,.26,rubber);
+      for(const z of [-.47,.47]){
+        B(0,.21,z,.10,.39,.09,red);B(0,.045,z,.61,.09,.11,metal);
+        for(const x of [-.28,.28])B(x,.045,z,.10,.091,.13,rubber);
+      }
+      const hinge=[0,.47,.29], backCenter=[0,hinge[1]+Math.sin(tilt)*.44,hinge[2]-Math.cos(tilt)*.44];
+      const back=B(...backCenter,.33,.109,.91,rubber);back.rotation.x=tilt;
+      const trim=B(backCenter[0],backCenter[1]-.056,backCenter[2],.339,.013,.915,red);trim.rotation.x=tilt;
+      B(0,.442,.453,.305,.080,.25,rubber); B(0,.400,.453,.31,.012,.255,red);
+      C(0,.42,.30,.038,.16,chrome,'x'); bolt(.093,.42,.30,'x');
+      L([0,.17,-.28],[0,backCenter[1]-.072,backCenter[2]],.036,red);
+      for(let j=0;j<4;j++)B(0,.223,-.32+j*.065,.098,.022,.035,metal);
+      for(const x of [-.25,.25])C(x,.087,-.53,.056,.055,black,'x');
+    }else if(e.id==='machine-2'){
+      // Plate-loaded incline press from the same-branch close-up: twin red levers
+      // on a black splayed frame, independent loading pegs and low seat.
+      for(const x of [-.54,.54]){
+        B(x,.079,0,.123,.14,1.58,black);
+        for(const z of [-.70,.70])B(x,.043,z,.19,.085,.20,rubber);
+        beam([x,.11,.58],[x,1.62,-.54],.116,.104,black);
+        beam([x,.10,-.62],[x,1.63,-.50],.088,.103,metal);
+        beam([x,.48,-.02],[x,1.14,-.50],.074,.095,black);
+        const q=Math.sign(x);
+        C(x,1.62,-.51,.092,.116,metal,'x');bolt(x+q*.067,1.62,-.51,'x');
+        beam([x,1.04,.60],[x,2.05,-.66],.106,.151,red);
+        C(x+q*.136,1.50,.02,.032,.271,chrome,'x');
+        C(x+q*.229,1.50,.02,.176,.065,black,'x');
+        C(x+q*.270,1.50,.02,.145,.019,red,'x');
+        C(x+q*.288,1.50,.02,.044,.024,chrome,'x');
+        L([x,1.065,.60],[x*.75,1.07,.70],.024,metal);
+        C(x*.68,1.07,.70,.028,.155,rubber,'x');
+        for(const [y,z,r] of [[.38,-.54,.19],[.77,-.50,.146]]){
+          C(x+q*.14,y,z,.027,.265,chrome,'x');
+          C(x+q*.218,y,z,r,.067,black,'x');
+          C(x+q*.259,y,z,r*.89,.016,red,'x');
+          C(x+q*.274,y,z,.039,.022,chrome,'x');
+          for(let k=0;k<3;k++){
+            const angle=k*2*Math.PI/3;
+            const face=B(x+q*.270,y+Math.cos(angle)*r*.60,z+Math.sin(angle)*r*.60,.008,r*.26,r*.49,black);
+            face.rotation.x=angle;
+          }
+        }
+        bolt(x+q*.067,.14,.56,'x');
+      }
+      B(0,.098,.56,1.16,.11,.12,black); B(0,.099,-.67,1.16,.12,.12,black);
+      beam([0,.15,.57],[0,.49,.38],.101,.125,metal);
+      beam([0,.43,.42],[0,1.51,-.08],.12,.13,black);
+      B(0,.481,.443,.39,.100,.31,rubber).rotation.x=.12;
+      B(0,1.00,.181,.416,.75,.112,rubber).rotation.x=-.43;
+      B(0,1.437,-.012,.343,.215,.102,rubber).rotation.x=-.43;
+      C(.185,.39,.445,.023,.103,chrome,'x');
     }else if(e.id.startsWith('machine')){
-      for(const x of [-.53,.53])B(x,.08,0,.13,.15,1.6,red);
-      B(0,.97,-.57,.79,1.86,.27,metal);
-      for(let y=.22;y<.92;y+=.069)B(0,y,-.395,.46,.046,.09,black);
-      for(const x of [-.28,.28])C(x,1.12,-.402,.015,1.75,chrome);
-      for(const x of [-.52,.52])line([x,.07,.46],[x,1.92,-.53],.045,red,g);
-      B(0,.53,.44,.36,.15,.37,rubber);B(0,.86,.27,.39,.57,.11,rubber);
-      for (const x of [-.52,.52]){C(x,1.48,.12,.038,.47,chrome,'z');C(x,1.48,.39,.052,.17,rubber,'z');}
+      const arm=index===1?'row':'pulldown';
+      const height=arm==='pulldown'?2.29:2.08;
+      for(const x of [-.53,.53]){
+        B(x,.08,0,.13,.15,1.6,red);
+        B(x,.07,.76,.147,.10,.16,rubber);
+        B(x,.07,-.76,.147,.10,.16,rubber);
+        B(x,height/2,-.57,.084,height,.084,red);
+        L([x,.11,.54],[x,.75,-.53],.040,red);
+      }
+      B(0,height-.035,-.57,1.1,.10,.14,red);
+      B(0,.28,-.73,.82,.39,.055,black);
+      B(0,1.52,-.72,.8,.42,.046,metal);
+      B(0,1.61,-.684,.35,.17,.011,black);
+      for(let i=0;i<5;i++)B(-.126+i*.063,1.61,-.676,.024,.087,.006,chrome);
+      for(let i=0;i<12;i++){
+        const y=.18+i*.052;
+        B(0,y,-.55,.47,.043,.225,black);
+        B(-.154,y,-.435,.062,.015,.007,i%3===0?red:metal);
+      }
+      C(.14,.43,-.386,.029,.052,red,'z');
+      for(const x of [-.244,.244])C(x,height*.49,-.55,.012,height*.80,chrome);
+      function pulley(x,y,z){
+        C(x,y,z,.077,.038,black,'x'); C(x,y,z,.058,.042,metal,'x');
+        bolt(x-.033,y,z,'x');bolt(x+.033,y,z,'x');
+      }
+      pulley(0,height-.16,-.54);L([0,.825,-.523],[0,height-.13,-.523],.009,metal);
+      if(arm==='pulldown'){
+        B(0,height-.055,-.01,.095,.105,1.08,red);
+        pulley(0,height-.14,.51);
+        L([0,height-.094,-.54],[0,height-.072,.51],.009,black);
+        L([0,height-.072,.51],[0,1.77,.51],.009,metal);
+        C(0,1.755,.51,.027,.039,chrome); C(0,1.70,.51,.018,.77,chrome,'x');
+        for(const x of [-.38,.38]){
+          L([x,1.70,.51],[x*1.18,1.63,.51],.021,metal);
+          C(x*1.17,1.631,.51,.027,.14,rubber,'x').rotation.z=Math.PI/2+Math.sign(x)*.66;
+        }
+        C(0,.70,.38,.085,.48,rubber,'x'); B(0,.46,.54,.39,.093,.37,rubber);
+      }else if(arm==='row'){
+        B(0,.43,.48,.41,.13,.36,rubber);
+        B(0,.73,.01,.28,.35,.083,rubber).rotation.x=.20;
+        pulley(0,.33,-.40);
+        L([0,.34,-.48],[0,.34,.36],.010,chrome);
+        const handle=mesh(new T.TorusGeometry(.090,.017,6,14),chrome,0,.40,.39,g);handle.rotation.x=Math.PI/2;
+        for(const x of [-.23,.23]){
+          B(x,.37,.11,.14,.31,.09,metal).rotation.x=-.50;
+          for(let j=0;j<4;j++)B(x,.28+j*.041,.188-j*.021,.119,.012,.008,black);
+        }
+      }
+      for(const x of [-.52,.52])bolt(x,.16,-.57,'y');
     }else if(e.id==='dumbbells'){
-      for(const u of [-1.4,1.4])B(u,.42,0,.11,.83,.57,red);
-      for(const y of [.42,.74]){B(0,y,0,2.9,.062,.44,metal);for(let x=-1.24;x<=1.25;x+=.27){C(x,y+.10,0,.022,.27,chrome,'z');for(const z of [-.107,.107])C(x,y+.1,z,.082+x*.013,.072,black,'z');}}
+      for(const u of [-1.4,1.4]){
+        beam([u,.07,.28],[u,.84,-.09],.103,.14,black); B(u,.06,0,.18,.11,.60,black);
+      }
+      for(const [tier,y] of [.42,.74].entries()){
+        B(0,y,0,2.9,.062,.44,metal);B(0,y+.021,.213,2.9,.065,.044,black);
+        for(let j=0;j<10;j++){
+          const x=-1.24+j*.271,r=.060+j*.0037+(tier===0?.025:0);
+          C(x,y+.10,0,.022,.27,chrome,'z');
+          for(const z of [-.107,.107]){
+            C(x,y+.10,z,r,.091,black,'z');
+            C(x,y+.10,z+Math.sign(z)*.047,r*.84,.007,metal,'z');
+            const face=mesh(new T.TorusGeometry(r*.66,.0035,4,14),red,x,y+.10,z+Math.sign(z)*.052,g);
+            face.castShadow=false;
+          }
+        }
+      }
     }else{
       B(0,.45,0,.092,.90,.09,red);B(0,.052,0,.72,.10,.6,metal);
-      for(const y of [.22,.48,.73]){C(0,y,0,.026,.55,chrome,'x');for(const x of [-.22,.22])C(x,y,0,.13+(1-y)*.06,.08,y===.48?red:black,'x');}
+      for(const y of [.22,.48,.73]){
+        C(0,y,0,.027,.60,chrome,'x');
+        for(const q of [-1,1]){
+          C(q*.22,y,0,.13+(1-y)*.06,.08,y===.48?red:black,'x');
+          C(q*.264,y,0,.049,.015,metal,'x'); C(q*.292,y,0,.033,.02,chrome,'x');
+        }
+      }
+    }
+    // Merge static detail meshes per material without changing the draggable group.
+    // These primitive geometries all share the same position/normal/UV attributes.
+    const materialParts=new Map();
+    for(const child of [...g.children]){
+      child.updateMatrix();
+      const p=child.geometry.index?child.geometry.toNonIndexed():child.geometry.clone();
+      p.applyMatrix4(child.matrix);
+      if(!materialParts.has(child.material))materialParts.set(child.material,[]);
+      materialParts.get(child.material).push(p);
+      child.geometry.dispose();g.remove(child);
+    }
+    for(const [material,parts] of materialParts){
+      const combined=new T.BufferGeometry();
+      for(const key of ['position','normal','uv']){
+        const itemSize=parts[0].attributes[key].itemSize;
+        const values=new Float32Array(parts.reduce((n,p)=>n+p.attributes[key].array.length,0));
+        let offset=0;
+        for(const part of parts){const data=part.attributes[key].array;values.set(data,offset);offset+=data.length;}
+        combined.setAttribute(key,new T.BufferAttribute(values,itemSize));
+      }
+      combined.computeBoundingSphere();for(const part of parts)part.dispose();
+      mesh(combined,material,0,0,0,g);
     }
     g.position.set(e.x,0,e.z);g.rotation.y=e.rotation;
   }
