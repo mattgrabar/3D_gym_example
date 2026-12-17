@@ -13,12 +13,9 @@
 </head><body><main style="max-width:38rem">
 <h1 style="font-size:clamp(2rem,7vw,3rem)">Регистрация редактора</h1>
 <p id="status" role="status" aria-live="polite">Проверяем приглашение…</p>
-<form id="registration" hidden>
-<label>Логин<input name="login" autocomplete="username" minlength="3" maxlength="32" required></label>
-<p>Логин: от 3 до 32 символов: первая буква латинская, остальные строчные латинские буквы, цифры или подчёркивания.</p>
-<label>Пароль<input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="72" required></label>
-<label>Повторите пароль<input name="again" type="password" autocomplete="new-password" minlength="12" maxlength="72" required></label>
-<button class="primary" type="submit">Зарегистрироваться</button>
+<form id="registration" autocomplete="off" hidden>
+<label>Пароль из приглашения<input name="password" type="password" autocomplete="off" required></label>
+<button class="primary" type="submit">Активировать доступ</button>
 </form>
 <p><a href="../?admin=1">Перейти ко входу</a></p>
 </main><script type="module" src="./register.js"></script></body></html>

@@ -2,6 +2,8 @@ import {supabaseUrl,supabasePublishableKey} from './gym-config.js';
 import {invitesEnabled,inviteFunction} from './invite-config.js';
 
 export const validUsername = value => /^[a-z][a-z0-9_]{2,31}$/.test(value);
+export const validOwnerUsername = value => validUsername(value)&&!/^[a-f0-9]{32}$/.test(value);
+export const validInvitePassword = value => typeof value==='string'&&[...value].length>=12&&new TextEncoder().encode(value).length<=72&&/\p{L}/u.test(value)&&/[^\p{L}\s]/u.test(value);
 export const validToken = value => typeof value==='string'&&/^[0-9a-f]{64}$/.test(value);
 export async function inviteCall(action,fields={},accessToken){
  if(!invitesEnabled)throw Error('Приглашения пока недоступны.');

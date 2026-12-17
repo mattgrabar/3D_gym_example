@@ -1,6 +1,6 @@
 import * as store from './store.js';
 import {invitesEnabled,registrationUrl} from './invite-config.js';
-import {inviteCall,validToken} from './invite-api.js';
+import {inviteCall,validToken,validOwnerUsername,validInvitePassword} from './invite-api.js';
 
 const $ = id => document.getElementById(id);
 const admin = new URLSearchParams(location.search).get('admin') === '1';
@@ -40,7 +40,10 @@ function editorButtons(){
   $('deleteRevision').disabled=busy||!editing||!revision||Boolean(deleteBlock);
   $('deleteRevision').title=deleteBlock;$('deleteHint').textContent=revision?deleteBlock:'';
   $('publicationName').disabled=busy;$('revisionName').disabled=busy;
-  $('createInvite').disabled=busy;
+  $('createInvite').disabled=busy||!ownerInvites;
+  $('inviteUsername').readOnly=Boolean(inviteAttempt);
+  $('invitePassword').disabled=busy||!ownerInvites;$('invitePasswordAgain').disabled=busy||!ownerInvites;
+  $('newInviteAttempt').hidden=!inviteAttempt;$('newInviteAttempt').disabled=busy;
   $('saveNickname').disabled=busy||!editing;$('editorNickname').disabled=busy||!editing;
 
 }
@@ -86,10 +89,16 @@ async function reloadVersions(){
     await updateHistory(true);
   }catch{}
 }
-let ownerInvites=false;
+let ownerInvites=false,inviteAttempt=null;
 const inviteSay=text=>$('inviteNotice').textContent=text;
 function clearInvite(){
   $('inviteLink').value='';$('newInvite').hidden=true;
+}
+function clearInvitePasswords(){
+  $('invitePassword').value='';$('invitePasswordAgain').value='';
+}
+function clearInviteAttempt(){
+  inviteAttempt=null;$('inviteCreateForm').reset();clearInvitePasswords();
 }
 async function ownerCall(action,fields){
   return inviteCall(action,fields,await store.inviteAccessToken());
@@ -102,17 +111,19 @@ async function updateInvites(){
   const {invites}=await ownerCall('list');
   if(!Array.isArray(invites))throw Error('Список приглашений недоступен.');
   ownerInvites=true;
-  $('invitePanel').hidden=false;
+  $('invitePanel').hidden=false;editorButtons();
   $('inviteList').replaceChildren(...invites.map(item=>{
     const row=document.createElement('li'), text=document.createElement('span');
-    const status={active:'Активно',expired:'Истекло',used:'Использовано',revoked:'Отозвано'};
-    text.textContent=(status[item.status]||'Недоступно')+' · до '+inviteDate(item.expiresAt);
+    const status={active:'Активно',provisioning:'Подготовка не подтверждена',pending:'Активация идёт',expired:'Истекло',used:'Использовано',revoked:'Отозвано'};
+    const nick=validOwnerUsername(item.username)?item.username:'';
+    const date=item.expiresAt?inviteDate(item.expiresAt):'';
+    text.textContent=[nick,status[item.status]||'Недоступно',date?'до '+date:''].filter(Boolean).join(' · ');
     row.append(text);
-    if(item.status==='active'){
+    if(item.status==='active'||item.status==='provisioning'){
       const revoke=document.createElement('button');revoke.type='button';revoke.textContent='Отозвать';
       revoke.onclick=()=>{
         if(!ownerInvites||busy||!window.confirm('Отозвать это приглашение? Ссылка перестанет работать.'))return;
-        action(async()=>{await ownerCall('revoke',{inviteId:item.id});clearInvite();await updateInvites();inviteSay('Приглашение отозвано.');});
+        action(async()=>{await ownerCall('revoke',{inviteId:item.id});if(nick&&inviteAttempt?.username===nick)clearInviteAttempt();clearInvite();await updateInvites();inviteSay('Приглашение отозвано.');});
       };
       row.append(' ',revoke);
     }
@@ -229,7 +240,7 @@ async function recheckExpiry(generation=expiryGeneration){
   $('copyPublicationName').value='';$('copySource').textContent='';
   revisions=[];$('historyList').replaceChildren();$('editorNickname').value='';$('revisionName').value='';$('publicationName').value='';
   $('nicknameNotice').textContent='';$('historyNotice').textContent='';
-  ownerInvites=false;$('invitePanel').hidden=true;$('inviteList').replaceChildren();clearInvite();inviteSay('');
+  ownerInvites=false;$('invitePanel').hidden=true;$('inviteList').replaceChildren();clearInvite();clearInviteAttempt();inviteSay('');
   savedKey=null;draftAt=null;retry=false;
   $('editorBody').hidden=true;$('editorExtras').hidden=true;
   resumeExpiryUI();
@@ -273,7 +284,7 @@ async function refresh({guestOnly=false}={}){
   select(Object.keys(defaults)[0]);if(editing)scene.select?.(selected);editorButtons();
   $('layoutNotice').hidden=admin||!failure;
   if(failure&&admin)throw failure;
-  ownerInvites=false;$('invitePanel').hidden=true;$('inviteList').replaceChildren();clearInvite();inviteSay('');
+  ownerInvites=false;$('invitePanel').hidden=true;$('inviteList').replaceChildren();clearInvite();clearInviteAttempt();inviteSay('');
   if(showHistory&&invitesEnabled)await updateInvites().catch(()=>{});
   if(showHistory){
     await Promise.all([updateHistory(true),store.getNickname().then(name=>{
@@ -349,7 +360,7 @@ function buildInviteUI(){
   const recovery=form.querySelector('a[href="./recovery/"]');if(recovery)recovery.id='emailRecovery';
   const panel=document.createElement('section');
   panel.id='invitePanel';panel.hidden=true;panel.setAttribute('aria-labelledby','inviteTitle');
-  panel.innerHTML='<h2 id="inviteTitle">Приглашения редакторам</h2><p>Ссылка одноразовая. Доступ на 24 часа начинается при успешной активации, не при выпуске ссылки. Передайте её лично; сайт не отправляет сообщения.</p><div class="editor-buttons"><button id="createInvite" type="button">Создать приглашение</button></div><div id="newInvite" hidden><label>Новая ссылка<input id="inviteLink" type="url" readonly></label><button id="copyInvite" type="button">Скопировать ссылку</button></div><ul id="inviteList"></ul><p id="inviteNotice" role="status" aria-live="polite"></p>';
+  panel.innerHTML='<h2 id="inviteTitle">Приглашения редакторам</h2><p>Задайте логин и пароль. Логин станет первым псевдонимом редактора. Одноразовая ссылка даёт 24 часа доступа с успешной активации, не с выпуска ссылки. Сайт никому не отправляет сообщения.</p><form id="inviteCreateForm" autocomplete="off"><label>Логин редактора<input id="inviteUsername" autocomplete="off" minlength="3" maxlength="32" required></label><p>От 3 до 32 символов: строчные латинские буквы, цифры и подчёркивания. Первый символ — буква.</p><label>Пароль для редактора<input id="invitePassword" type="password" autocomplete="new-password" required></label><label>Повторите пароль<input id="invitePasswordAgain" type="password" autocomplete="new-password" required></label><p>От 12 символов, не больше 72 байт. Добавьте букву и цифру или спецсимвол.</p><div class="editor-buttons"><button id="createInvite" type="submit">Создать приглашение</button><button id="newInviteAttempt" type="button" hidden>Начать новый запрос</button></div></form><div id="newInvite" hidden><label>Новая ссылка<input id="inviteLink" type="url" readonly></label><button id="copyInvite" type="button">Скопировать ссылку</button><p>Передайте пароль отдельно от ссылки. Пароль здесь не показывается.</p></div><ul id="inviteList"></ul><p>Если подготовка не подтверждена и вы уже закрыли или обновили страницу, отзовите незавершённое приглашение, прежде чем повторно использовать его логин.</p><p id="inviteNotice" role="status" aria-live="polite"></p>';
   $('editorExtras').append(panel);
 }
 async function start(){
@@ -457,16 +468,42 @@ async function start(){
   window.addEventListener('blur',resetStick);
   $('loginModeLabel').hidden=!invitesEnabled||!shared;
   $('loginMode').onchange=setLoginMode;setLoginMode();
-  $('createInvite').onclick=()=>action(async()=>{
-    if(!ownerInvites)return;
-    clearInvite();
-    const result=await ownerCall('create');
-    if(!validToken(result.token))throw Error('Не удалось получить ссылку.');
-    const link=new URL(registrationUrl);link.hash=new URLSearchParams({invite:result.token}).toString();
-    $('inviteLink').value=link.href;$('newInvite').hidden=false;
-    await updateInvites().catch(()=>{});
-    inviteSay('Ссылка готова. Передайте её лично; повторно посмотреть этот токен нельзя.');
-  });
+  $('inviteCreateForm').onsubmit=event=>{
+    event.preventDefault();
+    if(!ownerInvites||busy)return;
+    const username=$('inviteUsername').value.trim(),password=$('invitePassword').value;
+    const matches=password===$('invitePasswordAgain').value;
+    clearInvitePasswords();
+    if(!validOwnerUsername(username)){inviteSay('Проверьте логин: от 3 до 32 строчных латинских букв, цифр или подчёркиваний. Первый символ — буква; нельзя использовать 32-символьный шестнадцатеричный идентификатор.');return;}
+    if(!matches){inviteSay('Пароли не совпадают. Введите их заново.');return;}
+    if(!validInvitePassword(password)){inviteSay('Используйте пароль от 12 символов и не длиннее 72 байт, с буквой и цифрой или спецсимволом.');return;}
+    if(inviteAttempt&&inviteAttempt.username!==username){inviteSay('Повторите запрос с тем же логином и точно тем же паролем либо начните новый запрос.');return;}
+    if(!inviteAttempt){
+      if(!globalThis.crypto?.randomUUID){inviteSay('Не удалось безопасно начать запрос в этом браузере.');return;}
+      inviteAttempt={username,id:crypto.randomUUID()};
+    }
+    const operationId=inviteAttempt.id;
+    action(async()=>{
+      clearInvite();inviteSay('Подготавливаем приглашение…');
+      try{
+        const result=await ownerCall('create',{username,password,operationId});
+        if(!validToken(result.token))throw Error();
+        const link=new URL(registrationUrl);link.hash=new URLSearchParams({invite:result.token}).toString();
+        clearInviteAttempt();
+        $('inviteLink').value=link.href;$('newInvite').hidden=false;
+        await updateInvites().catch(()=>{});
+        inviteSay('Ссылка готова. Передайте её лично, а пароль сообщите отдельно. Повторно посмотреть ссылку нельзя.');
+      }catch(e){
+        await updateInvites().catch(()=>{});
+        inviteSay(e?.status===403?'Недостаточно прав для создания приглашения.':e?.status===429?'Слишком много попыток. Подождите и повторите с тем же логином и точно тем же паролем.':'Создание не подтверждено. Повторите с тем же логином и точно тем же паролем. Если вы обновили страницу, сначала проверьте список приглашений.');
+      }
+    });
+  };
+  $('newInviteAttempt').onclick=()=>{
+    if(!ownerInvites||busy||!inviteAttempt||!window.confirm('Начать новый запрос? Если прежняя подготовка осталась незавершённой, отзовите её в списке перед повторным использованием того же логина.'))return;
+    clearInviteAttempt();clearInvite();editorButtons();inviteSay('Готово к новому запросу.');$('inviteUsername').focus();
+  };
+  window.addEventListener('pagehide',()=>{clearInvitePasswords();clearInvite();});
   $('copyInvite').onclick=async()=>{
     const field=$('inviteLink');
     if(!ownerInvites||!field.value)return;
