@@ -1,0 +1,132 @@
+type Obj = Record<string,unknown>;
+type Config = {url:string; service:string; publicKey:string; origins:string[]};
+const NAME=/^[a-z][a-z0-9_]{2,31}$/, TOKEN=/^[a-f0-9]{64}$/, UUID=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+const unavailable='Сервис временно недоступен. Повторите попытку.', badLogin='Неверный логин или пароль.', badInvite='Приглашение недействительно или недоступно.';
+const obj=(x:unknown):Obj=>x&&typeof x==='object'&&!Array.isArray(x)?x as Obj:{};
+const row=(x:unknown)=>obj(Array.isArray(x)?x[0]:x);
+const str=(x:unknown)=>typeof x==='string'?x:'';
+const uid=(x:unknown)=>str(obj(x).id||obj(obj(x).user).id);
+const bytes=(s:string)=>new TextEncoder().encode(s);
+const hex=(b:Uint8Array)=>Array.from(b,n=>n.toString(16).padStart(2,'0')).join('');
+async function parse(req:Request){
+  if(!req.body||Number(req.headers.get('Content-Length')||0)>4096)throw Error();
+  const stream=req.body.getReader(), out=new Uint8Array(4096);
+  let at=0;
+  try{while(true){const {done,value}=await stream.read();if(done)break;if(at+value.length>out.length){void stream.cancel().catch(()=>{});throw Error();}out.set(value,at);at+=value.length;}}
+  finally{stream.releaseLock();}
+  return obj(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(out.subarray(0,at))));
+}
+export function inviteHandler(cfg:Config, deps:{fetch?:typeof fetch; random?:Crypto}={}){
+  const send=deps.fetch||fetch, crypt=deps.random||crypto, base=cfg.url.replace(/\/+$/,'');
+  const publicHeaders={'apikey':cfg.publicKey,'Content-Type':'application/json'};
+  const serviceHeaders={'apikey':cfg.service,'Authorization':'Bearer '+cfg.service,'Content-Type':'application/json'};
+  const hash=async(s:string)=>hex(new Uint8Array(await crypt.subtle.digest('SHA-256',bytes(s))));
+  let rateKey:Promise<CryptoKey>|undefined;
+  const bucketHash=async(s:string)=>hex(new Uint8Array(await crypt.subtle.sign('HMAC',
+    await(rateKey??=crypt.subtle.importKey('raw',bytes(cfg.service),{name:'HMAC',hash:'SHA-256'},false,['sign'])),bytes('prime-gym-ratelimit:'+s))));
+  async function json(path:string,headers:Record<string,string>,body?:Obj){
+    const r=await send(base+path,{method:body===undefined?'GET':'POST',headers,body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(7000),redirect:'error'});
+    let value:unknown=null;try{value=await r.json();}catch{}
+    return {ok:r.ok,status:r.status,value};
+  }
+  const rpc=(s:string,p:Obj)=>json('/rest/v1/rpc/'+s,serviceHeaders,p);
+  const credentials=(email:string,password:string)=>json('/auth/v1/token?grant_type=password',publicHeaders,{email,password});
+  return async(req:Request)=>{
+    const origin=req.headers.get('Origin');
+    const headers=new Headers({'Cache-Control':'no-store','Content-Type':'application/json; charset=utf-8','Vary':'Origin','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'});
+    if(origin&&cfg.origins.includes(origin)){
+      headers.set('Access-Control-Allow-Origin',origin);headers.set('Access-Control-Allow-Methods','POST, OPTIONS');
+      headers.set('Access-Control-Allow-Headers','authorization, apikey, content-type, x-client-info');
+    }
+    const ok=(x:Obj)=>new Response(JSON.stringify(x),{status:200,headers});
+    const fail=(status:number,error:string)=>new Response(JSON.stringify({error}),{status,headers});
+    if(origin&&!cfg.origins.includes(origin))return fail(403,'Недоступно.');
+    if(req.method==='OPTIONS')return new Response(null,{status:204,headers});
+    if(req.method!=='POST')return fail(405,'Используйте POST.');
+    if(!/^application\/json(?:\s*;|$)/i.test(req.headers.get('Content-Type')||''))return fail(415,'Требуется JSON.');
+    if(!base||!cfg.service||!cfg.publicKey)return fail(503,unavailable);
+    let p:Obj;try{p=await parse(req);}catch{return fail(400,'Некорректный запрос.');}
+    try{
+      const a=p.action;
+      if(a==='create'||a==='list'||a==='revoke'){
+        const Authorization=req.headers.get('Authorization')||'';
+        if(!/^Bearer [^\s]+$/i.test(Authorization))return fail(401,'Войдите как владелец.');
+        const who=await json('/auth/v1/user',{...publicHeaders,Authorization}), owner=uid(who.value);
+        if(!who.ok||!UUID.test(owner))return fail(401,'Войдите как владелец.');
+        const ownerError=(status:number)=>status>=500?fail(503,unavailable):fail(403,'Действие доступно только владельцу.');
+        if(a==='list'){
+          const r=await rpc('prime_owner_list_invites',{p_owner_id:owner});
+          return r.ok&&Array.isArray(r.value)?ok({invites:r.value.map(row).map(x=>({id:x.invite_id,createdAt:x.created_at,expiresAt:x.expires_at,status:x.status}))}):ownerError(r.status);
+        }
+        if(a==='revoke'){
+          const id=str(p.inviteId);
+          if(!UUID.test(id))return fail(400,'Некорректное приглашение.');
+          const r=await rpc('prime_owner_revoke_invite',{p_owner_id:owner,p_invite_id:id});
+          if(!r.ok)return ownerError(r.status);
+          return r.value===true?ok({ok:true}):fail(409,'Приглашение недоступно для отзыва. Если идёт регистрация, попробуйте немного позже.');
+        }
+        const ttl=p.ttlSeconds??86400;
+        if(typeof ttl!=='number'||!Number.isInteger(ttl)||ttl<300||ttl>86400)return fail(400,'Неверный срок приглашения.');
+        const token=hex(crypt.getRandomValues(new Uint8Array(32)));
+        const r=await rpc('prime_owner_create_invite',{p_owner_id:owner,p_token_hash:await hash(token),p_ttl_seconds:ttl});
+        const expiresAt=str(r.value)||str(row(r.value).expires_at);
+        return r.ok&&expiresAt?ok({token,expiresAt}):ownerError(r.status);
+      }
+      if(a!=='sign-in'&&a!=='redeem')return fail(400,'Некорректное действие.');
+      // Verify that the deployed gateway appends a trusted last value before relying on IP throttling.
+      const source=(req.headers.get('x-forwarded-for')||'').split(',').at(-1)?.trim().slice(0,64)||'unknown';
+      async function rate(bucket:string,limit:number){
+        const r=await rpc('prime_invite_rate_limit',{p_bucket:await bucketHash(bucket),p_window_seconds:300,p_limit:limit});
+        if(!r.ok)throw Error();return r.value===true;
+      }
+      const limited=()=>fail(429,'Слишком много попыток. Попробуйте позже.');
+      if(!await rate(a+':ip:'+source,a==='redeem'?20:80))return limited();
+      const username=str(p.username),password=str(p.password);
+      if(a==='sign-in'){
+        if(!NAME.test(username)||!password||bytes(password).length>72)return fail(401,badLogin);
+        if(!await rate(a+':name:'+username,30))return limited();
+        const found=await rpc('prime_username_lookup',{p_username:username});
+        if(!found.ok)return fail(503,unavailable);
+        const u=row(found.value), id=str(u.user_id);
+        const email=UUID.test(id)&&str(u.email)?str(u.email):'prime-editor-missing-'+(await hash(username)).slice(0,24)+'@prime-gym.invalid';
+        const login=await credentials(email,password), session=obj(login.value);
+        if(login.status===429)return limited();
+        if(!login.ok||!UUID.test(id)||uid(session)!==id||!str(session.access_token)||!str(session.refresh_token))return fail(401,badLogin);
+        return ok({access_token:session.access_token,refresh_token:session.refresh_token});
+      }
+      const token=str(p.token);
+      if(!TOKEN.test(token)||!NAME.test(username)||password.length<12||bytes(password).length>72)return fail(400,'Проверьте приглашение. Логин: 3–32 латинских символа, цифры и подчёркивание, начинается с буквы. Пароль: от 12 символов, не больше 72 байт.');
+      const claim={p_token_hash:await hash(token),p_lease_id:crypt.randomUUID()};
+      const locked=await rpc('prime_invite_claim',{...claim,p_username:username}), invite=str(row(locked.value).invite_id);
+      if(!locked.ok||!UUID.test(invite))return locked.status>=500?fail(503,unavailable):fail(409,badInvite);
+      const email='prime-editor-'+invite+'@prime-gym.invalid';
+      const provisional=async()=>{
+        const r=await rpc('prime_invite_provisional',claim);
+        if(!r.ok)throw Error();return str(row(r.value).user_id);
+      };
+      const prove=async(id:string)=>{
+        const login=await credentials(email,password);
+        return login.ok&&uid(login.value)===id;
+      };
+      let id=await provisional();
+      if(id){
+        if(!await prove(id)){await rpc('prime_invite_release',claim);return fail(409,badInvite);}
+      }else{
+        const r=await json('/auth/v1/admin/users',serviceHeaders,{email,password,email_confirm:true,
+          app_metadata:{prime_invite_id:invite,prime_username:username}});
+        id=r.ok?uid(r.value):'';
+        if(!UUID.test(id)){
+          // An ambiguous Auth write may have succeeded. Never delete or overwrite
+          // an existing identity. The same token and original password can recover it.
+          if(r.status>=500)return fail(503,unavailable);
+          id=await provisional();
+          if(!UUID.test(id)||!await prove(id)){await rpc('prime_invite_release',claim);return fail(409,badInvite);}
+        }
+      }
+      const bind={...claim,p_user_id:id};
+      try{const r=await rpc('prime_invite_finalize',bind);if(r.ok&&r.value===true)return ok({ok:true});}catch{}
+      const status=await rpc('prime_invite_status',bind);
+      return status.ok&&status.value===true?ok({ok:true}):fail(503,unavailable);
+    }catch{return fail(503,unavailable);}
+  };
+}

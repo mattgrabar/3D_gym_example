@@ -111,3 +111,21 @@ export async function publishVersionCopy(id,publishedAt,name,layout){
   p_source_id:id,p_expected_published_at:publishedAt,p_name:revisionName(name),p_layout:layout,
  },'Не удалось подтвердить публикацию копии. Если результат неизвестен, проверьте историю перед повтором.'));
 }
+
+export async function inviteAccessToken(){
+ const {data,error}=await(await client()).auth.getSession();
+ if(error||!data?.session?.access_token)throw Error('Войдите в редактор.');
+ return data.session.access_token;
+}
+export async function signInByUsername(username,password){
+ const {inviteCall,validUsername}=await import('./invite-api.js');
+ if(!validUsername(username))throw Error('Проверьте логин и пароль.');
+ const c=await client();
+ const tokens=await inviteCall('sign-in',{username,password});
+ if(typeof tokens.access_token!=='string'||typeof tokens.refresh_token!=='string')throw Error('Не удалось войти.');
+ const {data,error}=await c.auth.setSession({access_token:tokens.access_token,refresh_token:tokens.refresh_token});
+ if(error)throw Error('Не удалось войти.');
+ const editor=await editorFor(c,data?.user);
+ if(!editor){await c.auth.signOut({scope:'local'});throw Error('Этой учётной записи не выданы права редактора.');}
+ return editor;
+}

@@ -1,4 +1,6 @@
 import * as store from './store.js';
+import {invitesEnabled,registrationUrl} from './invite-config.js';
+import {inviteCall,validToken} from './invite-api.js';
 
 const $ = id => document.getElementById(id);
 const admin = new URLSearchParams(location.search).get('admin') === '1';
@@ -35,6 +37,7 @@ function editorButtons(){
   $('restoreRevision').disabled=busy||!editing||!revision||Boolean(restoreBlock);
   $('restoreRevision').title=restoreBlock;$('restoreHint').textContent=restoreBlock;
   $('publicationName').disabled=busy;$('revisionName').disabled=busy;
+  $('createInvite').disabled=busy;
   $('saveNickname').disabled=busy||!editing;$('editorNickname').disabled=busy||!editing;
 
 }
@@ -79,6 +82,45 @@ async function reloadVersions(){
     publicKey=keyOf(normalize(published?.layout));savedKey=saved?.layout?keyOf(normalize(saved.layout)):null;retry=false;
     await updateHistory(true);
   }catch{}
+}
+let ownerInvites=false;
+const inviteSay=text=>$('inviteNotice').textContent=text;
+function clearInvite(){
+  $('inviteLink').value='';$('newInvite').hidden=true;
+}
+async function ownerCall(action,fields){
+  return inviteCall(action,fields,await store.inviteAccessToken());
+}
+function inviteDate(value){
+  const date=new Date(value);
+  return Number.isFinite(date.getTime())?date.toLocaleString('ru-RU'):'';
+}
+async function updateInvites(){
+  const {invites}=await ownerCall('list');
+  if(!Array.isArray(invites))throw Error('Список приглашений недоступен.');
+  ownerInvites=true;
+  $('invitePanel').hidden=false;
+  $('inviteList').replaceChildren(...invites.map(item=>{
+    const row=document.createElement('li'), text=document.createElement('span');
+    const status={active:'Активно',expired:'Истекло',used:'Использовано',revoked:'Отозвано'};
+    text.textContent=(status[item.status]||'Недоступно')+' · до '+inviteDate(item.expiresAt);
+    row.append(text);
+    if(item.status==='active'){
+      const revoke=document.createElement('button');revoke.type='button';revoke.textContent='Отозвать';
+      revoke.onclick=()=>{
+        if(!ownerInvites||busy||!window.confirm('Отозвать это приглашение? Ссылка перестанет работать.'))return;
+        action(async()=>{await ownerCall('revoke',{inviteId:item.id});clearInvite();await updateInvites();inviteSay('Приглашение отозвано.');});
+      };
+      row.append(' ',revoke);
+    }
+    return row;
+  }));
+}
+function setLoginMode(){
+  const byLogin=invitesEnabled&&$('loginMode').value==='login';
+  $('editorEmailLabel').hidden=byLogin;$('editorEmail').disabled=byLogin;$('editorEmail').required=!byLogin;
+  $('editorLoginLabel').hidden=!byLogin;$('editorLogin').disabled=!byLogin;$('editorLogin').required=byLogin;
+  if($('emailRecovery'))$('emailRecovery').hidden=byLogin;
 }
 function showMode(mode) {
   currentMode = mode;
@@ -151,6 +193,8 @@ async function refresh(){
   select(Object.keys(defaults)[0]);if(editing)scene.select?.(selected);editorButtons();
   $('layoutNotice').hidden=admin||!failure;
   if(failure&&admin)throw failure;
+  ownerInvites=false;$('invitePanel').hidden=true;$('inviteList').replaceChildren();clearInvite();inviteSay('');
+  if(showHistory&&invitesEnabled)await updateInvites().catch(()=>{});
   if(showHistory){
     await Promise.all([updateHistory(true),store.getNickname().then(name=>{
       $('editorNickname').value=name??'';
@@ -206,9 +250,28 @@ function leaveCopy(){
   copy=null;copyUnloadGuard();$('copyPublicationName').value='';$('copySource').textContent='';
   showLayout(source.main,source.selected);
 }
+function buildInviteUI(){
+  const form=$('loginForm'), email=$('editorEmail').closest('label');
+  email.id='editorEmailLabel';
+  const selector=document.createElement('label');
+  selector.id='loginModeLabel';selector.hidden=true;
+  selector.append('Способ входа');
+  const mode=document.createElement('select');mode.id='loginMode';
+  mode.add(new Option('По почте','email'));mode.add(new Option('По логину','login'));
+  selector.append(mode);email.before(selector);
+  const label=document.createElement('label');label.id='editorLoginLabel';label.hidden=true;label.append('Логин');
+  const login=document.createElement('input');login.id='editorLogin';login.autocomplete='username';login.maxLength=32;login.disabled=true;
+  label.append(login);email.after(label);
+  const recovery=form.querySelector('a[href="./recovery/"]');if(recovery)recovery.id='emailRecovery';
+  const panel=document.createElement('section');
+  panel.id='invitePanel';panel.hidden=true;panel.setAttribute('aria-labelledby','inviteTitle');
+  panel.innerHTML='<h2 id="inviteTitle">Приглашения редакторам</h2><p>Ссылка одноразовая. Передайте её лично; сайт не отправляет сообщения.</p><div class="editor-buttons"><button id="createInvite" type="button">Создать приглашение</button></div><div id="newInvite" hidden><label>Новая ссылка<input id="inviteLink" type="url" readonly></label><button id="copyInvite" type="button">Скопировать ссылку</button></div><ul id="inviteList"></ul><p id="inviteNotice" role="status" aria-live="polite"></p>';
+  $('editorExtras').append(panel);
+}
 async function start(){
   buildEditorExtras();
   buildCopyUI();
+  buildInviteUI();
   $('tourPanel').hidden = admin;
   $('editorPanel').hidden = !admin;
   (admin ? $('adminLink') : document.querySelector('nav a')).setAttribute('aria-current','page');
@@ -306,7 +369,31 @@ async function start(){
     stick.addEventListener(name,e=>{if(finger===e.pointerId)resetStick();});
   }
   window.addEventListener('blur',resetStick);
-  $('loginForm').onsubmit=event=>{event.preventDefault();action(async()=>{say('Входим…');const pwd=$('editorPassword');try{await store.signIn($('editorEmail').value.trim(),pwd.value);}finally{pwd.value='';}await refresh();say(editing?'Вход выполнен.':'Нет доступа к редактору.');});};
+  $('loginModeLabel').hidden=!invitesEnabled||!shared;
+  $('loginMode').onchange=setLoginMode;setLoginMode();
+  $('createInvite').onclick=()=>action(async()=>{
+    if(!ownerInvites)return;
+    clearInvite();
+    const result=await ownerCall('create');
+    if(!validToken(result.token))throw Error('Не удалось получить ссылку.');
+    const link=new URL(registrationUrl);link.hash=new URLSearchParams({invite:result.token}).toString();
+    $('inviteLink').value=link.href;$('newInvite').hidden=false;
+    await updateInvites().catch(()=>{});
+    inviteSay('Ссылка готова. Передайте её лично; повторно посмотреть этот токен нельзя.');
+  });
+  $('copyInvite').onclick=async()=>{
+    const field=$('inviteLink');
+    if(!ownerInvites||!field.value)return;
+    try{await navigator.clipboard.writeText(field.value);inviteSay('Ссылка скопирована.');}
+    catch{field.select();inviteSay('Скопируйте выделенную ссылку вручную.');}
+  };
+  $('loginForm').onsubmit=event=>{event.preventDefault();action(async()=>{say('Входим…');const pwd=$('editorPassword');
+    try{
+      if(invitesEnabled&&$('loginMode').value==='login')await store.signInByUsername($('editorLogin').value.trim(),pwd.value);
+      else await store.signIn($('editorEmail').value.trim(),pwd.value);
+    }finally{pwd.value='';}
+    await refresh();say(editing?'Вход выполнен.':'Нет доступа к редактору.');
+  });};
   $('signOut').onclick=()=>action(async()=>{if(copyDirty()&&!window.confirm('Выйти и отбросить правки в копии?'))return;if((copy?keyOf(copy.main)!==publicKey&&keyOf(copy.main)!==savedKey:pending()&&keyOf(layout)!==savedKey)&&!window.confirm('Выйти без сохранения изменений?'))return;await store.signOut();leaveCopy();await refresh();say('Вы вышли из редактора.');});
   $('nicknameForm').onsubmit=event=>{
     event.preventDefault();
