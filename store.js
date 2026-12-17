@@ -148,3 +148,9 @@ export async function signInByUsername(username,password){
  if(!editor){await c.auth.signOut({scope:'local'});throw Error('Этой учётной записи не выданы права редактора.');}
  return editor;
 }
+
+export async function resetFactory(publishedAt){
+ return row(await rpcOne('prime_gym_reset_factory',{
+  p_expected_published_at:publishedAt,
+ },'Не удалось подтвердить публикацию исходной расстановки. Проверьте историю перед повтором.'));
+}
