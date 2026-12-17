@@ -19,7 +19,7 @@ function showMode(mode) {
   $('overview').setAttribute('aria-pressed',String(!walking));
   $('firstPerson').setAttribute('aria-pressed',String(walking));
   document.querySelector('.touch-controls').hidden = !walking || !scene?.setControls;
-  $('sceneHint').textContent = walking ? 'WASD или стрелки · мышь для обзора · Esc для паузы' : editing ? 'Выберите тренажёр и перетащите его по полу' : 'Нажмите на пол, чтобы перейти в выбранную точку';
+  $('sceneHint').textContent = walking ? 'WASD или стрелки · мышь для обзора · Esc для паузы' : editing ? 'Перетащите объект на свободное место' : 'Нажмите на пол, чтобы перейти в выбранную точку';
 }
 function select(id) {
   if (!id || !layout?.[id]) return;
@@ -66,7 +66,7 @@ function downloadModel(){
     req.responseType='arraybuffer';
     req.onprogress=e=>{
       const size=(e.loaded/1048576).toFixed(1).replace('.',',');
-      $('progress').textContent='Загружаем зал · '+size+' МиБ';
+      $('progress').textContent='Загружаем модель · '+size+' МиБ';
     };
     req.onerror=()=>reject(new Error('Ошибка сети при загрузке модели'));
     req.onload=()=>{
@@ -83,9 +83,10 @@ async function start(){
   $('editorPanel').hidden = !admin;
   (admin ? $('adminLink') : document.querySelector('nav a')).setAttribute('aria-current','page');
   if (admin) {
-    $('headline').innerHTML = 'Редактор зала<span>.</span>';
-    $('subtitle').textContent = 'Сохраните рабочую версию отдельно и опубликуйте, когда будете готовы.';
-    $('storageNote').textContent = 'Демо: черновик и публикация доступны только в этом браузере.';
+    document.title = 'Редактор плана · Демо';
+    $('headline').innerHTML = 'Редактор плана<span>.</span>';
+    $('subtitle').textContent = 'Расставьте объекты на плане. Сохраните черновик и опубликуйте его, чтобы увидеть изменения в туре.';
+    $('storageNote').textContent = 'Черновик и опубликованная версия доступны только в этом браузере.';
   }
   const [{createScene,equipment,zones},modelBytes]=await Promise.all([import('./scene.js'),downloadModel()]);
   defaults = Object.fromEntries(equipment.map(({id,x,z,rotation=0}) => [id,{x,z,rotation}]));
@@ -148,7 +149,7 @@ async function start(){
     const v=i===2?(n%360)*Math.PI/180:n;
     const pose={...layout[selected],[['x','z','rotation'][i]]:v};
     if(!scene.update(selected,pose)){
-      select(selected);say('Нет места. Проверьте границы зала и соседние тренажёры.');
+      select(selected);say('Объект выходит за границы помещения или пересекается с другим объектом.');
     }
   }));
   $('overview').onclick=()=>{scene.setMode('overview');showMode('overview');};

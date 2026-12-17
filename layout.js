@@ -46,5 +46,5 @@ export function spawn(room, x, z) {
       if(walkable(room,u,v)) return [u,v];
     }
   }
-  throw new Error('В зале нет свободного места для камеры');
+  throw new Error('На плане нет свободного места для камеры');
 }

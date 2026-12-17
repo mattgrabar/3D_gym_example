@@ -11,8 +11,8 @@ const names=['Жим ногами','Скамья 1','Скамья 2','Скамь
   'Беговая дорожка 3','Беговая дорожка 4'];
 export const equipment=data.equipment.map((item,i)=>({...item,...item.web,name:names[i]}));
 export const zones=[
-  ['strength','Общий вид',1],['freeweights','Свободные веса',4],['machines','Силовые тренажёры',7],
-  ['cardio','Кардиозона',3],['racks','Силовые рамы',11],['turf','Функциональная зона',12]
+  ['strength','Общий вид',1],['freeweights','У входа справа',4],['machines','Центральный проход',7],
+  ['cardio','У окон',3],['racks','У дальней стены',11],['turf','Вдоль зеркала',12]
 ].map(([id,name,n])=>({id,name,view:data.cameras[n-1]}));
 
 export async function createScene(canvas,{onChange,onSelect,onModeChange,onPause,modelBytes,onHint}){

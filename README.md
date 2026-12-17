@@ -1,6 +1,6 @@
-# Prime Gym · интерактивный 3D-тур
+# Демонстрация интерактивного 3D-тура
 
-[Открыть зал](https://mattgrabar.github.io/3D_gym_example/) · [Открыть редактор](https://mattgrabar.github.io/3D_gym_example/?admin=1)
+[Открыть тур](https://mattgrabar.github.io/3D_gym_example/) · [Открыть редактор](https://mattgrabar.github.io/3D_gym_example/?admin=1)
 
 В основе тура лежит Blender-сцена зала с 17 группами оборудования. Размеры 12 × 20 × 4,2 м приняты для цифровой концепции. Обмеров реального помещения не проводили.
 
