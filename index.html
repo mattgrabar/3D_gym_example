@@ -5,10 +5,46 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:,">
 <title>Виртуальный 3D-тур · Демо</title>
-<link rel="stylesheet" href="./style.css">
-<link rel="modulepreload" href="./hall.js">
-<link rel="modulepreload" href="./scene.js">
-<link rel="modulepreload" href="./vendor/three.module.min.js">
+<style id="pendingStyles">html{background:#161212}body{visibility:hidden}</style>
+<script>
+(async function loadTour(){
+  // Даже закэшированный HTML запрашивает версию текущей публикации.
+  let version=Date.now().toString();
+  let modules=['app.js','store.js','scene.js','layout.js','hall.js','lighting.js',
+    'vendor/three.module.min.js','vendor/Reflector.js','vendor/GLTFLoader.js',
+    'vendor/BufferGeometryUtils.js','vendor/meshopt_decoder.module.js'].map(name=>'./'+name);
+  try{
+    const response=await fetch('./release.json?t='+version,{cache:'no-store',signal:AbortSignal.timeout(4000)});
+    const release=await response.json();
+    if(release.revision && release.modules.includes('./app.js')){
+      version=encodeURIComponent(release.revision);
+      modules=release.modules;
+    }
+  }catch{
+    // Обычный локальный HTTP-сервер отдаёт шаблон без обработки Jekyll.
+  }
+  const asset=path=>path+'?v='+version;
+  const map=document.createElement('script');
+  map.type='importmap';
+  map.textContent=JSON.stringify({imports:Object.fromEntries(modules.map(path=>[path,asset(path)]))});
+  document.head.append(map);
+
+  function link(rel,path){
+    const el=document.createElement('link');
+    el.rel=rel;
+    el.href=asset(path);
+    if(rel==='stylesheet')el.onload=el.onerror=()=>document.getElementById('pendingStyles').remove();
+    document.head.append(el);
+  }
+  link('stylesheet','./style.css');
+  for(const path of ['./hall.js','./scene.js','./vendor/three.module.min.js'])link('modulepreload',path);
+  if(document.readyState==='loading')await new Promise(resolve=>document.addEventListener('DOMContentLoaded',resolve,{once:true}));
+  const app=document.createElement('script');
+  app.type='module';
+  app.src=asset('./app.js');
+  document.head.append(app);
+})();
+</script>
 </head>
 <body>
 <header><a class="brand" id="tourLink" href="./"><strong>3D</strong> Демо</a><nav><a href="./">3D-тур</a><a href="./?admin=1" id="adminLink">Редактор</a></nav></header>
@@ -42,4 +78,4 @@
   <div>Пример интерактивного 3D-тура<small>Размеры и расстановка объектов условные.</small></div>
   <div>Разработчик <a href="mailto:mattgrabar@gmail.com">mattgrabar@gmail.com</a></div>
 </footer>
-<script type="module" src="./app.js"></script></body></html>
+</body></html>

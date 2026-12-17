@@ -1,0 +1,12 @@
+---
+layout: null
+---
+{
+  "revision": "{{ site.github.build_revision | default: site.time }}",
+  "modules": [
+    {%- assign scripts = site.static_files | where: "extname", ".js" -%}
+    {%- for script in scripts -%}
+      {{ script.path | prepend: "." | jsonify }}{% unless forloop.last %},{% endunless %}
+    {%- endfor -%}
+  ]
+}
