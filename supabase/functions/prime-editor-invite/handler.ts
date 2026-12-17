@@ -1,5 +1,5 @@
 type Obj = Record<string,unknown>;
-type Config = {url:string; service:string; publicKey:string; origins:string[]};
+type Config = {url:string; service:string; publicKey:string; origins:string[]; mode?:string; publicOptIn?:string; ratePolicy?:string; smokeKey?:string};
 const NAME=/^[a-z][a-z0-9_]{2,31}$/, TOKEN=/^[a-f0-9]{64}$/, UUID=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const unavailable='Сервис временно недоступен. Повторите попытку.', badLogin='Неверный логин или пароль.', badInvite='Приглашение недействительно или недоступно.';
 const obj=(x:unknown):Obj=>x&&typeof x==='object'&&!Array.isArray(x)?x as Obj:{};
@@ -7,6 +7,16 @@ const row=(x:unknown)=>obj(Array.isArray(x)?x[0]:x);
 const str=(x:unknown)=>typeof x==='string'?x:'';
 const uid=(x:unknown)=>str(obj(x).id||obj(obj(x).user).id);
 const bytes=(s:string)=>new TextEncoder().encode(s);
+const PAGES_ORIGIN='https://mattgrabar.github.io';
+function isProjectOrigin(base:string){
+  try{const u=new URL(base);return u.origin===base&&u.protocol==='https:'&&/^[a-z0-9]+[.]supabase[.]co$/.test(u.hostname)&&!u.port;}catch{return false;}
+}
+function matchSmoke(actual:string,expected:string){
+  if(!TOKEN.test(actual)||!TOKEN.test(expected))return false;
+  let mismatch=0;
+  for(let i=0;i<64;i++)mismatch|=actual.charCodeAt(i)^expected.charCodeAt(i);
+  return mismatch===0;
+}
 const hex=(b:Uint8Array)=>Array.from(b,n=>n.toString(16).padStart(2,'0')).join('');
 async function parse(req:Request){
   if(!req.body||Number(req.headers.get('Content-Length')||0)>4096)throw Error();
@@ -18,6 +28,12 @@ async function parse(req:Request){
 }
 export function inviteHandler(cfg:Config, deps:{fetch?:typeof fetch; random?:Crypto}={}){
   const send=deps.fetch||fetch, crypt=deps.random||crypto, base=cfg.url.replace(/\/+$/,'');
+  const ready=isProjectOrigin(base)&&cfg.service.length>0&&cfg.publicKey.length>0&&
+    cfg.service!==cfg.publicKey&&cfg.origins.length===1&&cfg.origins[0]===PAGES_ORIGIN&&
+    cfg.ratePolicy==='global-handle-v1'&&(
+      cfg.mode==='smoke'?TOKEN.test(cfg.smokeKey||'')&&cfg.smokeKey!==cfg.service&&cfg.smokeKey!==cfg.publicKey:
+      cfg.mode==='production'&&cfg.publicOptIn==='enable-public-invites'
+    );
   const publicHeaders={'apikey':cfg.publicKey,'Content-Type':'application/json'};
   const serviceHeaders={'apikey':cfg.service,'Authorization':'Bearer '+cfg.service,'Content-Type':'application/json'};
   const hash=async(s:string)=>hex(new Uint8Array(await crypt.subtle.digest('SHA-256',bytes(s))));
@@ -30,6 +46,19 @@ export function inviteHandler(cfg:Config, deps:{fetch?:typeof fetch; random?:Cry
     return {ok:r.ok,status:r.status,value};
   }
   const rpc=(s:string,p:Obj)=>json('/rest/v1/rpc/'+s,serviceHeaders,p);
+  let settingsCache:{ok:boolean;until:number}|undefined, settingsCheck:Promise<boolean>|undefined;
+  function productionAuthReady(){
+    if(settingsCache&&Date.now()<settingsCache.until)return Promise.resolve(settingsCache.ok);
+    return settingsCheck??=(async()=>{
+      let ok=false;
+      try{
+        const result=await json('/auth/v1/settings',publicHeaders), settings=obj(result.value), external=obj(settings.external);
+        ok=result.ok&&settings.disable_signup===true&&external.email===true&&external.anonymous===false;
+      }catch{}
+      settingsCache={ok,until:Date.now()+(ok?10000:3000)};
+      return ok;
+    })().finally(()=>{settingsCheck=undefined;});
+  }
   const credentials=(email:string,password:string)=>json('/auth/v1/token?grant_type=password',publicHeaders,{email,password});
   return async(req:Request)=>{
     const origin=req.headers.get('Origin');
@@ -44,15 +73,25 @@ export function inviteHandler(cfg:Config, deps:{fetch?:typeof fetch; random?:Cry
     if(req.method==='OPTIONS')return new Response(null,{status:204,headers});
     if(req.method!=='POST')return fail(405,'Используйте POST.');
     if(!/^application\/json(?:\s*;|$)/i.test(req.headers.get('Content-Type')||''))return fail(415,'Требуется JSON.');
-    if(!base||!cfg.service||!cfg.publicKey)return fail(503,unavailable);
+    if(!ready)return fail(503,unavailable);
     let p:Obj;try{p=await parse(req);}catch{return fail(400,'Некорректный запрос.');}
     try{
       const a=p.action;
+      if(a!=='create'&&a!=='list'&&a!=='revoke'&&a!=='sign-in'&&a!=='redeem')return fail(400,'Некорректное действие.');
+      if(cfg.mode==='production'&&!await productionAuthReady())return fail(503,unavailable);
+      if(cfg.mode==='smoke'&&(a==='create'||a==='revoke'))return fail(503,unavailable);
+      async function rate(bucket:string,limit:number){
+        const r=await rpc('prime_invite_rate_limit',{p_bucket:await bucketHash(bucket),p_window_seconds:300,p_limit:limit});
+        if(!r.ok||typeof r.value!=='boolean')throw Error();return r.value;
+      }
+      const limited=()=>fail(429,'Слишком много попыток. Попробуйте позже.');
       if(a==='create'||a==='list'||a==='revoke'){
         const Authorization=req.headers.get('Authorization')||'';
         if(!/^Bearer [^\s]+$/i.test(Authorization))return fail(401,'Войдите как владелец.');
+        if(!await rate('owner:'+a+':global',30))return limited();
         const who=await json('/auth/v1/user',{...publicHeaders,Authorization}), owner=uid(who.value);
         if(!who.ok||!UUID.test(owner))return fail(401,'Войдите как владелец.');
+        if(!await rate('owner:'+a+':principal:'+owner,12))return limited();
         const ownerError=(status:number)=>status>=500?fail(503,unavailable):fail(403,'Действие доступно только владельцу.');
         if(a==='list'){
           const r=await rpc('prime_owner_list_invites',{p_owner_id:owner});
@@ -72,19 +111,14 @@ export function inviteHandler(cfg:Config, deps:{fetch?:typeof fetch; random?:Cry
         const expiresAt=str(r.value)||str(row(r.value).expires_at);
         return r.ok&&expiresAt?ok({token,expiresAt}):ownerError(r.status);
       }
-      if(a!=='sign-in'&&a!=='redeem')return fail(400,'Некорректное действие.');
-      // Verify that the deployed gateway appends a trusted last value before relying on IP throttling.
-      const source=(req.headers.get('x-forwarded-for')||'').split(',').at(-1)?.trim().slice(0,64)||'unknown';
-      async function rate(bucket:string,limit:number){
-        const r=await rpc('prime_invite_rate_limit',{p_bucket:await bucketHash(bucket),p_window_seconds:300,p_limit:limit});
-        if(!r.ok)throw Error();return r.value===true;
-      }
-      const limited=()=>fail(429,'Слишком много попыток. Попробуйте позже.');
-      if(!await rate(a+':ip:'+source,a==='redeem'?20:80))return limited();
+      if(cfg.mode==='smoke'&&(origin||!matchSmoke(req.headers.get('x-prime-smoke-key')||'',cfg.smokeKey||'')))return fail(503,unavailable);
+      // Untrusted network headers deliberately never enter rate-limit decisions.
+      if(!await rate(a+':global',a==='redeem'?12:40))return limited();
       const username=str(p.username),password=str(p.password);
       if(a==='sign-in'){
         if(!NAME.test(username)||!password||bytes(password).length>72)return fail(401,badLogin);
-        if(!await rate(a+':name:'+username,30))return limited();
+        if(!await rate(a+':name:'+username,8))return limited();
+        if(cfg.mode==='smoke')return fail(401,badLogin);
         const found=await rpc('prime_username_lookup',{p_username:username});
         if(!found.ok)return fail(503,unavailable);
         const u=row(found.value), id=str(u.user_id);
@@ -96,6 +130,8 @@ export function inviteHandler(cfg:Config, deps:{fetch?:typeof fetch; random?:Cry
       }
       const token=str(p.token);
       if(!TOKEN.test(token)||!NAME.test(username)||password.length<12||bytes(password).length>72)return fail(400,'Проверьте приглашение. Логин: 3–32 латинских символа, цифры и подчёркивание, начинается с буквы. Пароль: от 12 символов, не больше 72 байт.');
+      if(!await rate(a+':name:'+username,5)||!await rate(a+':token:'+token,5))return limited();
+      if(cfg.mode==='smoke')return fail(409,badInvite);
       const claim={p_token_hash:await hash(token),p_lease_id:crypt.randomUUID()};
       const locked=await rpc('prime_invite_claim',{...claim,p_username:username}), invite=str(row(locked.value).invite_id);
       if(!locked.ok||!UUID.test(invite))return locked.status>=500?fail(503,unavailable):fail(409,badInvite);
