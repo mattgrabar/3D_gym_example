@@ -1,5 +1,5 @@
 import {invitesEnabled} from '../invite-config.js';
-import {inviteCall,validToken,validInvitePassword} from '../invite-api.js';
+import {inviteCall,validToken,validActivationPassword} from '../invite-api.js?v=owner-invite-simple';
 const form=document.getElementById('registration');
 const say=text=>document.getElementById('status').textContent=text;
 let token=window.takeInvite?.()??'';
@@ -13,7 +13,7 @@ form.onsubmit=async event=>{
  if(busy||!token)return;
  const password=form.elements.password.value;
  form.elements.password.value='';
- if(!validInvitePassword(password)){say('Проверьте пароль, который передал владелец.');return;}
+ if(!validActivationPassword(password)){say('Проверьте пароль, который передал владелец.');return;}
  busy=true;form.querySelector('button').disabled=true;
  try{
    const result=await inviteCall('redeem',{token,password});

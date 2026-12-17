@@ -1,6 +1,6 @@
 import * as store from './store.js';
 import {invitesEnabled,registrationUrl} from './invite-config.js';
-import {inviteCall,validToken,validOwnerUsername,validInvitePassword} from './invite-api.js';
+import {inviteCall,validToken,validUsername,validOwnerUsername,validOwnerInvitePassword} from './invite-api.js';
 
 const $ = id => document.getElementById(id);
 const admin = new URLSearchParams(location.search).get('admin') === '1';
@@ -115,7 +115,7 @@ async function updateInvites(){
   $('inviteList').replaceChildren(...invites.map(item=>{
     const row=document.createElement('li'), text=document.createElement('span');
     const status={active:'Активно',provisioning:'Подготовка не подтверждена',pending:'Активация идёт',expired:'Истекло',used:'Использовано',revoked:'Отозвано'};
-    const nick=validOwnerUsername(item.username)?item.username:'';
+    const nick=typeof item.username==='string'&&validUsername(item.username)?item.username:'';
     const date=item.expiresAt?inviteDate(item.expiresAt):'';
     text.textContent=[nick,status[item.status]||'Недоступно',date?'до '+date:''].filter(Boolean).join(' · ');
     row.append(text);
@@ -360,7 +360,7 @@ function buildInviteUI(){
   const recovery=form.querySelector('a[href="./recovery/"]');if(recovery)recovery.id='emailRecovery';
   const panel=document.createElement('section');
   panel.id='invitePanel';panel.hidden=true;panel.setAttribute('aria-labelledby','inviteTitle');
-  panel.innerHTML='<h2 id="inviteTitle">Приглашения редакторам</h2><p>Задайте логин и пароль. Логин станет первым псевдонимом редактора. Одноразовая ссылка даёт 24 часа доступа с успешной активации, не с выпуска ссылки. Сайт никому не отправляет сообщения.</p><form id="inviteCreateForm" autocomplete="off"><label>Логин редактора<input id="inviteUsername" autocomplete="off" minlength="3" maxlength="32" required></label><p>От 3 до 32 символов: строчные латинские буквы, цифры и подчёркивания. Первый символ — буква.</p><label>Пароль для редактора<input id="invitePassword" type="password" autocomplete="new-password" required></label><label>Повторите пароль<input id="invitePasswordAgain" type="password" autocomplete="new-password" required></label><p>От 12 символов, не больше 72 байт. Добавьте букву и цифру или спецсимвол.</p><div class="editor-buttons"><button id="createInvite" type="submit">Создать приглашение</button><button id="newInviteAttempt" type="button" hidden>Начать новый запрос</button></div></form><div id="newInvite" hidden><label>Новая ссылка<input id="inviteLink" type="url" readonly></label><button id="copyInvite" type="button">Скопировать ссылку</button><p>Передайте пароль отдельно от ссылки. Пароль здесь не показывается.</p></div><ul id="inviteList"></ul><p>Если подготовка не подтверждена и вы уже закрыли или обновили страницу, отзовите незавершённое приглашение, прежде чем повторно использовать его логин.</p><p id="inviteNotice" role="status" aria-live="polite"></p>';
+  panel.innerHTML='<h2 id="inviteTitle">Приглашения редакторам</h2><p>Задайте логин и пароль. Логин станет первым псевдонимом редактора. Одноразовая ссылка даёт 24 часа доступа с успешной активации, не с выпуска ссылки. Сайт никому не отправляет сообщения.</p><form id="inviteCreateForm" autocomplete="off"><label>Логин редактора<input id="inviteUsername" autocomplete="off" minlength="3" maxlength="20" required></label><p>От 3 до 20 латинских букв, без цифр и других знаков. Заглавные буквы сохраняются как строчные.</p><label>Пароль для редактора<input id="invitePassword" type="password" maxlength="72" autocomplete="new-password" required></label><label>Повторите пароль<input id="invitePasswordAgain" type="password" maxlength="72" autocomplete="new-password" required></label><p>Не меньше 8 символов и не больше 72 байт. Цифры и спецсимволы не обязательны.</p><div class="editor-buttons"><button id="createInvite" type="submit">Создать приглашение</button><button id="newInviteAttempt" type="button" hidden>Начать новый запрос</button></div></form><div id="newInvite" hidden><label>Новая ссылка<input id="inviteLink" type="url" readonly></label><button id="copyInvite" type="button">Скопировать ссылку</button><p>Передайте пароль отдельно от ссылки. Пароль здесь не показывается.</p></div><ul id="inviteList"></ul><p>Если подготовка не подтверждена и вы уже закрыли или обновили страницу, отзовите незавершённое приглашение, прежде чем повторно использовать его логин.</p><p id="inviteNotice" role="status" aria-live="polite"></p>';
   $('editorExtras').append(panel);
 }
 async function start(){
@@ -471,16 +471,18 @@ async function start(){
   $('inviteCreateForm').onsubmit=event=>{
     event.preventDefault();
     if(!ownerInvites||busy)return;
-    const username=$('inviteUsername').value.trim(),password=$('invitePassword').value;
+    const rawUsername=$('inviteUsername').value.trim(),password=$('invitePassword').value;
     const matches=password===$('invitePasswordAgain').value;
     clearInvitePasswords();
-    if(!validOwnerUsername(username)){inviteSay('Проверьте логин: от 3 до 32 строчных латинских букв, цифр или подчёркиваний. Первый символ — буква; нельзя использовать 32-символьный шестнадцатеричный идентификатор.');return;}
+    if(!validOwnerUsername(rawUsername)){inviteSay('В логине должно быть от 3 до 20 латинских букв. Цифры и другие знаки не подходят.');return;}
+    const username=rawUsername.toLowerCase();
     if(!matches){inviteSay('Пароли не совпадают. Введите их заново.');return;}
-    if(!validInvitePassword(password)){inviteSay('Используйте пароль от 12 символов и не длиннее 72 байт, с буквой и цифрой или спецсимволом.');return;}
+    if(!validOwnerInvitePassword(password)){inviteSay('Пароль должен содержать не меньше 8 символов и не больше 72 байт.');return;}
     if(inviteAttempt&&inviteAttempt.username!==username){inviteSay('Повторите запрос с тем же логином и точно тем же паролем либо начните новый запрос.');return;}
     if(!inviteAttempt){
       if(!globalThis.crypto?.randomUUID){inviteSay('Не удалось безопасно начать запрос в этом браузере.');return;}
       inviteAttempt={username,id:crypto.randomUUID()};
+      $('inviteUsername').value=username;
     }
     const operationId=inviteAttempt.id;
     action(async()=>{
@@ -495,7 +497,7 @@ async function start(){
         inviteSay('Ссылка готова. Передайте её лично, а пароль сообщите отдельно. Повторно посмотреть ссылку нельзя.');
       }catch(e){
         await updateInvites().catch(()=>{});
-        inviteSay(e?.status===403?'Недостаточно прав для создания приглашения.':e?.status===429?'Слишком много попыток. Подождите и повторите с тем же логином и точно тем же паролем.':'Создание не подтверждено. Повторите с тем же логином и точно тем же паролем. Если вы обновили страницу, сначала проверьте список приглашений.');
+        inviteSay(e?.status===403?'Недостаточно прав для создания приглашения.':e?.status===429?'Слишком много попыток. Подождите и повторите с тем же логином и точно тем же паролем.':e?.status===400&&e.message==='Настройки проекта не приняли пароль.'?'Настройки проекта не приняли пароль. Задайте другой пароль.':'Создание не подтверждено. Повторите с тем же логином и точно тем же паролем. Если вы обновили страницу, сначала проверьте список приглашений.');
       }
     });
   };

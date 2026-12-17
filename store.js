@@ -137,9 +137,10 @@ export async function inviteAccessToken(){
 }
 export async function signInByUsername(username,password){
  const {inviteCall,validUsername}=await import('./invite-api.js');
- if(!validUsername(username))throw Error('Проверьте логин и пароль.');
+ const login=username.replace(/[A-Z]/g,letter=>letter.toLowerCase());
+ if(!validUsername(login))throw Error('Проверьте логин и пароль.');
  const c=await client();
- const tokens=await inviteCall('sign-in',{username,password});
+ const tokens=await inviteCall('sign-in',{username:login,password});
  if(typeof tokens.access_token!=='string'||typeof tokens.refresh_token!=='string')throw Error('Не удалось войти.');
  const {data,error}=await c.auth.setSession({access_token:tokens.access_token,refresh_token:tokens.refresh_token});
  if(error)throw Error('Не удалось войти.');
