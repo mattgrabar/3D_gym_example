@@ -38,7 +38,8 @@ function editorButtons(){
   $('loginButton').disabled=busy;$('signOut').disabled=busy;
   const revision=selectedRevision(), unsaved=pending()&&keyOf(layout)!==savedKey;
   $('historyList').disabled=busy||!editing||!revisions.length;
-  $('renameRevision').disabled=busy||!editing||Boolean(copy)||!revision;
+  const revisionName=$('revisionName').value.trim();
+  $('renameRevision').disabled=busy||!editing||Boolean(copy)||!revision||!revisionName||revisionName===revision.name;
   const restoreBlock=copy?'Сначала завершите редактирование копии.':unsaved||retry?'Сначала завершите публикацию либо отмените правки или обновите страницу.':revision&&revision.created_at===publicAt?'Эта версия уже опубликована.':'';
   $('restoreRevision').disabled=busy||!editing||!revision||Boolean(restoreBlock);
   $('restoreRevision').title=restoreBlock;$('restoreHint').textContent=restoreBlock;
@@ -562,9 +563,17 @@ async function start(){
     leaveCopy();say('Копия опубликована новой версией. Исходная версия и обычный черновик не изменились.');
   });
   $('historyList').onchange=showRevision;
-  $('renameRevision').onclick=()=>action(async()=>{
+  const renameButton=$('renameRevision'), revisionNameInput=$('revisionName');
+  renameButton.textContent='Сохранить';
+  renameButton.setAttribute('aria-label','Сохранить название версии');
+  revisionNameInput.addEventListener('input',editorButtons);
+  revisionNameInput.addEventListener('keydown',event=>{
+    if(event.key!=='Enter'||event.isComposing||renameButton.disabled)return;
+    event.preventDefault();renameButton.click();
+  });
+  renameButton.onclick=()=>action(async()=>{
     const r=selectedRevision(), name=$('revisionName').value.trim();
-    if(!editing||!shared||copy||!r||name===r.name)return;
+    if(!editing||!shared||copy||!r||!name||name===r.name)return;
     try{await store.renameRevision(r.id,name,r.name);}
     catch(e){if(e.conflict)await updateHistory();throw e;}
     await updateHistory();say('Название версии обновлено.');
