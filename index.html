@@ -1,4 +1,16 @@
-<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="data:,"><title>Prime Gym · 3D-тур</title><link rel="stylesheet" href="./style.css"></head><body>
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Prime Gym · 3D-тур</title>
+<link rel="stylesheet" href="./style.css">
+<link rel="preload" href="./assets/Gym.glb" as="fetch" crossorigin>
+<link rel="modulepreload" href="./scene.js">
+<link rel="modulepreload" href="./vendor/three.module.min.js">
+</head>
+<body>
 <header><a class="brand" id="tourLink" href="./"><strong aria-hidden="true">3D</strong> Prime<span>Gym</span></a><nav><a href="./">3D-тур</a><a href="./?admin=1" id="adminLink">Редактор</a></nav></header>
 <main><div class="overline">● ИНТЕРАКТИВНЫЙ 3D-ТУР</div><h1 id="headline">Prime Gym в 3D<span>.</span></h1><p id="subtitle">Виртуальный зал 12 × 20 м. Выберите точку обзора или нажмите на свободное место на плане.</p>
 <div class="workbench"><section class="viewport" aria-label="Интерактивная 3D-модель зала">
