@@ -29,7 +29,7 @@ function showRevision(){
   $('revisionName').value=selectedRevision()?.name??'';
   editorButtons();
 }
-async function refreshHistory(){
+async function refreshHistory(selectCurrent=false){
   if(!editing||!shared){revisions=[];return;}
   const select=$('historyList'), previous=select.value;
   revisions=await store.loadHistory();
@@ -38,15 +38,17 @@ async function refreshHistory(){
     const option=document.createElement('option');
     option.value=String(r.id);
     const author=typeof r.author_nickname==='string'&&r.author_nickname&&!r.author_nickname.includes('@')?' · '+r.author_nickname:'';
-    option.textContent=r.name+(stamp?' · '+stamp:'')+author;
+    option.textContent=r.name+(r.created_at===publicAt?' · Текущая':'')+(stamp?' · '+stamp:'')+author;
     return option;
   }));
-  if(revisions.some(r=>String(r.id)===previous))select.value=previous;
+  const current=revisions.find(r=>r.created_at===publicAt);
+  if(!selectCurrent&&revisions.some(r=>String(r.id)===previous))select.value=previous;
+  else if(current)select.value=String(current.id);
   $('historyNotice').textContent=revisions.length?'':'Пока нет сохранённых публикаций.';
   showRevision();
 }
-async function updateHistory(){
-  try{await refreshHistory();}
+async function updateHistory(selectCurrent=false){
+  try{await refreshHistory(selectCurrent);}
   catch{$('historyNotice').textContent='Не удалось обновить историю. Обновите страницу для проверки.';}
 }
 async function reloadVersions(){
@@ -54,7 +56,7 @@ async function reloadVersions(){
     const [published,saved]=await Promise.all([store.loadPublished(),store.loadDraft()]);
     publicAt=published?.updatedAt??null;draftAt=saved?.updatedAt??null;
     publicKey=keyOf(normalize(published?.layout));savedKey=saved?.layout?keyOf(normalize(saved.layout)):null;retry=false;
-    await updateHistory();
+    await updateHistory(true);
   }catch{}
 }
 function showMode(mode) {
@@ -129,7 +131,7 @@ async function refresh(){
   $('layoutNotice').hidden=admin||!failure;
   if(failure&&admin)throw failure;
   if(showHistory){
-    await Promise.all([updateHistory(),store.getNickname().then(name=>{
+    await Promise.all([updateHistory(true),store.getNickname().then(name=>{
       $('editorNickname').value=name??'';
       setNicknameDisclosure(name);
     }).catch(e=>{
@@ -300,7 +302,7 @@ async function start(){
       const live=normalize(result.layout);
       publicKey=keyOf(live);publicAt=result.updatedAt;retry=false;
       if(showRestored&&keyOf(layout)===before){layout=live;scene.setLayout(layout);select(selected);}
-      await updateHistory();say(savedKey===null?'Версия восстановлена и опубликована.':'Версия восстановлена и опубликована. В редакторе по-прежнему открыт сохранённый черновик.');
+      await updateHistory(true);say(savedKey===null?'Версия восстановлена и опубликована.':'Версия восстановлена и опубликована. В редакторе по-прежнему открыт сохранённый черновик.');
     });
   };
   $('publish').onclick=()=>action(async()=>{
@@ -328,7 +330,7 @@ async function start(){
       try{result=shared?await store.publishNamed(name,draftAt,publicAt):await store.publishDraft();if(!result?.layout)throw Error();}
       catch(e){if(e.conflict){await reloadVersions();say(e.message+' Ваши правки остались на плане.');return;}retry=true;say('Изменения сохранены, но публикация не подтверждена. Нажмите кнопку ещё раз.');return;}
       publicKey=keyOf(normalize(result.layout));publicAt=result.updatedAt;retry=false;
-      if(shared){$('publicationName').value='';await updateHistory();}
+      if(shared){$('publicationName').value='';await updateHistory(true);}
       if(publicKey!==key){savedKey=null;say('Другой редактор изменил сохранённую версию. Ваши правки остались на плане. Проверьте их перед повторной публикацией.');return;}
       say(pending()?'Опубликована сохранённая версия. Есть более новые изменения.':store.mode==='local'?'Опубликовано в этом браузере.':'Опубликовано. Посетители увидят новую расстановку при открытии или обновлении тура.');
     };
