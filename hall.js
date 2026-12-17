@@ -75,7 +75,7 @@ function reflections(scene, renderer){
 
 export async function loadHall(canvas,equipment,modelBytes){
   const scene=new T.Scene();
-  scene.background=new T.Color('#241e1e');
+  scene.background=new T.Color('#1a1e20');
   const renderer=new T.WebGLRenderer({canvas,antialias:!mobile,powerPreference:'high-performance'});
   renderer.setPixelRatio(Math.min(window.devicePixelRatio,mobile?1.15:1.55));
   renderer.toneMapping=T.ACESFilmicToneMapping;
@@ -124,7 +124,7 @@ export async function loadHall(canvas,equipment,modelBytes){
     garden.visible=roof.visible=tour;
     for(const mirror of mirrors)mirror.visible=tour;
     model.scene.traverse(o=>{if(o.userData.mirrorBacking)o.visible=!tour||mirrors.length===0;});
-    scene.background.set(tour?'#c3d6e0':'#241e1e');
+    scene.background.set(tour?'#c3d6e0':'#1a1e20');
   }
   renderer.shadowMap.needsUpdate=true;
   return {renderer,scene,room,inside,dispose(){

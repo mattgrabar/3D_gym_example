@@ -22,7 +22,7 @@ export async function createScene(canvas,{onChange,onSelect,onModeChange,onPause
   const plan=new T.OrthographicCamera(-1,1,1,-1,.1,65);
   eye.layers.enable(1);
   plan.layers.enable(1);
-  const outline=new T.Box3Helper(new T.Box3(),0xff9967);
+  const outline=new T.Box3Helper(new T.Box3(),0xcdff59);
   outline.material.depthTest=false;outline.material.transparent=true;outline.visible=false;
   outline.renderOrder=10;scene.add(outline);
   let mode='overview',edit=false,paused=false,selected=null,gesture=null;
