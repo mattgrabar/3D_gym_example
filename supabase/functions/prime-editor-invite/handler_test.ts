@@ -11,7 +11,7 @@ type Result=[number,unknown]|Error;
 function setup(alternate:Record<string,Result|Result[]>={},override:Record<string,unknown>={}){
  const calls:Array<{action:string,headers:Headers,body:Record<string,unknown>}>=[];
  const routes:Record<string,Result|Result[]>={
-  settings:[200,{disable_signup:true,external:{email:true,anonymous:false}}],
+  settings:[200,{disable_signup:true,external:{email:true,anonymous_users:false}}],
   prime_invite_rate_limit:[200,true],user:[200,{id:U}],
   prime_owner_prepare_signup:[200,[{invite_id:I,expires_at:X,provisional_user_id:null}]],
   prime_owner_bind_signup:[200,true],
@@ -124,7 +124,7 @@ test('disabled/unsafe settings fail closed, smoke never prepares, binds, claims,
  for(const cfg of [{mode:undefined},{publicOptIn:undefined},{ratePolicy:undefined}]){
   const h=setup({},cfg);assert.equal((await h.send(create)).status,503);assert.equal(h.calls.length,0);
  }
- const unsafe=setup({settings:[200,{disable_signup:false,external:{email:true,anonymous:false}}]});
+ const unsafe=setup({settings:[200,{disable_signup:false,external:{email:true,anonymous_users:false}}]});
  assert.equal((await unsafe.send(create)).status,503);assert.deepEqual(unsafe.calls.map(x=>x.action),['settings']);
  const smoke=setup({},{mode:'smoke',smokeKey,publicOptIn:undefined});
  assert.equal((await smoke.send(create)).status,503);assert.equal(smoke.calls.length,0);
@@ -135,10 +135,15 @@ test('disabled/unsafe settings fail closed, smoke never prepares, binds, claims,
 });
 test('all unsafe Auth setting variants fail before any limiter or account action',async()=>{
  for(const bad of [
-  [200,{disable_signup:false,external:{email:true,anonymous:false}}],
-  [200,{disable_signup:true,external:{email:false,anonymous:false}}],
-  [200,{disable_signup:true,external:{email:true,anonymous:true}}],
+  [200,{disable_signup:false,external:{email:true,anonymous_users:false}}],
+  [200,{disable_signup:true,external:{email:false,anonymous_users:false}}],
+  [200,{disable_signup:true,external:{email:true,anonymous_users:true}}],
   [200,{disable_signup:true,external:{email:true}}],
+  [200,{disable_signup:true,external:{email:true,anonymous:false}}],
+  [200,{disable_signup:true,external:{email:true,anonymous_users:'false'}}],
+  [200,{disable_signup:true,external:{email:true,anonymous_users:false,anonymous:true}}],
+  [200,{disable_signup:true,external:{email:true,anonymous_users:false,anonymous:null}}],
+  [200,{disable_signup:true,external:{email:true,anonymous_users:true,anonymous:false}}],
   [503,{}], new Error('test network refusal'),
  ] as Result[]){
   const h=setup({settings:bad});
@@ -213,4 +218,13 @@ test('owner list denies unauthorized requests and does not trust extra or malfor
   {id:I,username:null,createdAt:'',expiresAt:X,status:'active'},
   {id:U,username:null,createdAt:'',expiresAt:X,status:'unavailable'},
  ]});
+});
+
+test('actual hosted settings shape is accepted with legacy field absent or explicit false',async()=>{
+ for(const external of [{email:true,anonymous_users:false},{email:true,anonymous_users:false,anonymous:false}]){
+  const h=setup({settings:[200,{disable_signup:true,external}]});
+  const result=await h.send({action:'list'});
+  assert.equal(result.status,200);
+  assert(h.calls.some(x=>x.action==='prime_owner_list_signups'));
+ }
 });

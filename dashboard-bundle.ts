@@ -63,7 +63,7 @@ function inviteHandler(cfg:Config, deps:{fetch?:typeof fetch; random?:Crypto}={}
       let ok=false;
       try{
         const result=await json('/auth/v1/settings',publicHeaders), settings=obj(result.value), external=obj(settings.external);
-        ok=result.ok&&settings.disable_signup===true&&external.email===true&&external.anonymous===false;
+        ok=result.ok&&settings.disable_signup===true&&external.email===true&&external.anonymous_users===false&&(!Object.hasOwn(external,'anonymous')||external.anonymous===false);
       }catch{}
       settingsCache={ok,until:Date.now()+(ok?10000:3000)};
       return ok;
