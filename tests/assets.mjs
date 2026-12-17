@@ -1,0 +1,55 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { MeshoptDecoder } from '../vendor/meshopt_decoder.module.js';
+
+const model=await readFile(new URL('../assets/Gym.glb',import.meta.url));
+const {equipment}=JSON.parse(await readFile(new URL('../assets/equipment.json',import.meta.url)));
+assert.equal(model.toString('ascii',0,4),'glTF');
+assert.equal(model.readUInt32LE(4),2);
+assert.equal(model.readUInt32LE(8),model.length);
+const end=20+model.readUInt32LE(12);
+const doc=JSON.parse(model.subarray(20,end));
+const bin=model.subarray(end+8);
+assert.equal(bin.length,doc.buffers[0].byteLength);
+const roots=doc.scenes[doc.scene].nodes.map(i=>doc.nodes[i]);
+const groups=roots.filter(n=>n.extras?.equipmentId);
+assert.equal(groups.length,equipment.length);
+for(const item of equipment){
+  const n=groups.find(n=>n.extras.equipmentId===item.id);
+  assert(n?.children.length,item.id);
+  const [x,h,z]=n.translation;
+  assert.equal(h,0);
+  assert(Math.abs(x-item.web.x)<1e-6&&Math.abs(z-item.web.z)<1e-6);
+  assert(Math.abs(2*Math.atan2(n.rotation[1],n.rotation[3])-item.web.rotation)<1e-6);
+}
+const readView=v=>bin.subarray(v.byteOffset,v.byteOffset+v.byteLength);
+for(const image of doc.images){
+  const bytes=readView(doc.bufferViews[image.bufferView]);
+  assert.equal(bytes.readUInt16BE(),image.mimeType==='image/jpeg'?0xffd8:0x8950);
+}
+await MeshoptDecoder.ready;
+let compressed=0;
+for(const v of doc.bufferViews){
+  const p=v.extensions?.EXT_meshopt_compression;
+  if(!p)continue;
+  const bytes=readView(p);
+  assert.equal(bytes.length,p.byteLength);
+  assert.equal(v.byteLength,p.count*p.byteStride);
+  const raw=new Uint8Array(v.byteLength);
+  MeshoptDecoder.decodeGltfBuffer(raw,p.count,p.byteStride,bytes,p.mode);
+  compressed++;
+}
+let triangles=0;
+for(const n of doc.nodes){
+  if(n.mesh===undefined)continue;
+  const attr=n.extensions?.EXT_mesh_gpu_instancing?.attributes;
+  const count=attr?doc.accessors[attr.TRANSLATION].count:1;
+  for(const p of doc.meshes[n.mesh].primitives){
+    if(doc.materials[p.material].normalTexture)assert(p.attributes.TANGENT!==undefined);
+    triangles+=doc.accessors[p.indices].count*count/3;
+  }
+}
+assert.equal(triangles,351620);
+assert.equal(doc.images.length,38);
+assert.equal(doc.materials.length,34);
+console.log('Групп',groups.length,'• треугольников',triangles,'• изображений',doc.images.length,'• декодировано блоков',compressed);

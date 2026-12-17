@@ -15,8 +15,8 @@ export const zones=[
   ['cardio','Кардиозона',3],['racks','Силовые рамы',11],['turf','Функциональная зона',12]
 ].map(([id,name,n])=>({id,name,view:data.cameras[n-1]}));
 
-export async function createScene(canvas,{onChange,onSelect,onModeChange,onPause,onProgress,onHint}){
-  const hall=await loadHall(canvas,equipment,onProgress);
+export async function createScene(canvas,{onChange,onSelect,onModeChange,onPause,modelBytes,onHint}){
+  const hall=await loadHall(canvas,equipment,modelBytes);
   const {scene,room,renderer}=hall;
   const eye=new T.PerspectiveCamera(67,1,.032,115);
   const plan=new T.OrthographicCamera(-1,1,1,-1,.1,65);

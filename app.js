@@ -58,6 +58,26 @@ async function action(work) {
   catch(e) { say(e?.message || 'Не удалось выполнить действие.'); }
   finally { busy = false; editorButtons(); }
 }
+// Начинаем передачу модели параллельно с разбором модулей Three.js.
+function downloadModel(){
+  return new Promise((resolve,reject)=>{
+    const req=new XMLHttpRequest();
+    req.open('GET',new URL('./assets/Gym.glb',import.meta.url));
+    req.responseType='arraybuffer';
+    req.onprogress=e=>{
+      const size=(e.loaded/1048576).toFixed(1).replace('.',',');
+      $('progress').textContent='Загружаем зал · '+size+' МиБ';
+    };
+    req.onerror=()=>reject(new Error('Ошибка сети при загрузке модели'));
+    req.onload=()=>{
+      if(req.status!==200)return reject(new Error('Ошибка загрузки модели '+req.status));
+      $('progress').textContent='Подготавливаем материалы…';
+      resolve(req.response);
+    };
+    req.send();
+  });
+}
+
 async function start(){
   $('tourPanel').hidden = admin;
   $('editorPanel').hidden = !admin;
@@ -67,7 +87,7 @@ async function start(){
     $('subtitle').textContent = 'Сохраните рабочую версию отдельно и опубликуйте, когда будете готовы.';
     $('storageNote').textContent = 'Демо: черновик и публикация доступны только в этом браузере.';
   }
-  const {createScene, equipment, zones} = await import('./scene.js');
+  const [{createScene,equipment,zones},modelBytes]=await Promise.all([import('./scene.js'),downloadModel()]);
   defaults = Object.fromEntries(equipment.map(({id,x,z,rotation=0}) => [id,{x,z,rotation}]));
   scene = await createScene($('scene'),{
     onSelect:select,onChange:change,onModeChange:showMode,
@@ -76,7 +96,7 @@ async function start(){
       $('pause').hidden=!flag;
       if(flag){resetStick();$('resume').focus({preventScroll:true});}
     },
-    onProgress:n=>$('progress').textContent=n===100?'Подготавливаем материалы…':'Загружаем зал · '+n+'%'
+    modelBytes
   });
   $('progress').hidden=true;
   const panel=$('scene').closest('.viewport');

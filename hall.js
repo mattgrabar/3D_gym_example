@@ -42,7 +42,7 @@ function reflections(scene, renderer){
   return mirrors;
 }
 
-export async function loadHall(canvas,equipment,progress){
+export async function loadHall(canvas,equipment,modelBytes){
   const scene=new T.Scene();
   scene.background=new T.Color('#241e1e');
   const renderer=new T.WebGLRenderer({canvas,antialias:!mobile,powerPreference:'high-performance'});
@@ -52,9 +52,7 @@ export async function loadHall(canvas,equipment,progress){
   renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFSoftShadowMap;
   renderer.shadowMap.autoUpdate=false;
   const loader=new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
-  const model=await loader.loadAsync(new URL('./assets/Gym.glb',import.meta.url).href,e=>{
-    if(e.total>0)progress(Math.round(e.loaded/e.total*100));
-  });
+  const model=await loader.parseAsync(modelBytes,new URL('./assets/',import.meta.url).href);
   const pmrem=new T.PMREMGenerator(renderer), env=new RoomEnvironment();
   const light=pmrem.fromScene(env,.04);scene.environment=light.texture;scene.environmentIntensity=.57;
   env.dispose();pmrem.dispose();
