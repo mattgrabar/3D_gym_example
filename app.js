@@ -32,7 +32,10 @@ function showRevision(){
 async function refreshHistory(selectCurrent=false){
   if(!editing||!shared){revisions=[];return;}
   const select=$('historyList'), previous=select.value;
-  revisions=await store.loadHistory();
+  revisions=(await store.loadHistory()).slice().sort((a,b)=>{
+    const aid=BigInt(a.id), bid=BigInt(b.id);
+    return aid===bid?String(b.created_at).localeCompare(String(a.created_at)):aid>bid?-1:1;
+  }).slice(0,5);
   select.replaceChildren(...revisions.map(r=>{
     const date=new Date(r.created_at), stamp=Number.isFinite(date.getTime())?date.toLocaleString('ru-RU'):'';
     const option=document.createElement('option');
@@ -44,6 +47,10 @@ async function refreshHistory(selectCurrent=false){
   const current=revisions.find(r=>r.created_at===publicAt);
   if(!selectCurrent&&revisions.some(r=>String(r.id)===previous))select.value=previous;
   else if(current)select.value=String(current.id);
+  else {
+    const placeholder=new Option('Выберите версию','');
+    placeholder.disabled=true;select.prepend(placeholder);select.value='';
+  }
   $('historyNotice').textContent=revisions.length?'':'Пока нет сохранённых публикаций.';
   showRevision();
 }
