@@ -81,7 +81,7 @@ export async function publishNamed(name,draftAt,publishedAt){
  return row(await rpcOne('prime_gym_publish_named',{p_name:revisionName(name),p_expected_draft_at:draftAt,p_expected_published_at:publishedAt},'Не удалось подтвердить публикацию версии.'));
 }
 export async function loadHistory(){
- const {data,error}=await(await client()).rpc('prime_gym_history');
+ const {data,error}=await(await client()).rpc('prime_gym_history_v2');
  if(error||!Array.isArray(data))throw Error('История публикаций недоступна.');
  return data;
 }
@@ -90,4 +90,15 @@ export async function renameRevision(id,name,expectedName){
 }
 export async function restoreRevision(id,publishedAt){
  return row(await rpcOne('prime_gym_restore_revision',{p_id:id,p_expected_published_at:publishedAt},'Не удалось подтвердить восстановление версии.'));
+}
+
+export async function getNickname(){
+ const {data,error}=await(await client()).rpc('prime_gym_get_nickname');
+ if(error||(data!==null&&typeof data!=='string'))throw Error('Не удалось загрузить псевдоним.');
+ return data;
+}
+export async function setNickname(nickname){
+ const {data,error}=await(await client()).rpc('prime_gym_set_nickname',{p_nickname:nickname.trim()});
+ if(error||typeof data!=='string')throw Error('Не удалось сохранить псевдоним. Проверьте его и повторите попытку.');
+ return data;
 }

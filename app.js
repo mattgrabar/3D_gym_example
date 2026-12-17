@@ -21,6 +21,7 @@ function editorButtons(){
   $('restoreRevision').disabled=busy||!editing||!revision||Boolean(restoreBlock);
   $('restoreRevision').title=restoreBlock;$('restoreHint').textContent=restoreBlock;
   $('publicationName').disabled=busy;$('revisionName').disabled=busy;
+  $('saveNickname').disabled=busy||!editing;$('editorNickname').disabled=busy||!editing;
 
 }
 function selectedRevision(){return revisions.find(r=>String(r.id)===$('historyList').value);}
@@ -34,7 +35,11 @@ async function refreshHistory(){
   revisions=await store.loadHistory();
   select.replaceChildren(...revisions.map(r=>{
     const date=new Date(r.created_at), stamp=Number.isFinite(date.getTime())?date.toLocaleString('ru-RU'):'';
-    return new Option(r.name+(stamp?' · '+stamp:''),String(r.id));
+    const option=document.createElement('option');
+    option.value=String(r.id);
+    const author=typeof r.author_nickname==='string'&&r.author_nickname&&!r.author_nickname.includes('@')?' · '+r.author_nickname:'';
+    option.textContent=r.name+(stamp?' · '+stamp:'')+author;
+    return option;
   }));
   if(revisions.some(r=>String(r.id)===previous))select.value=previous;
   $('historyNotice').textContent=revisions.length?'':'Пока нет сохранённых публикаций.';
@@ -94,7 +99,8 @@ async function refresh(){
   publicKey=keyOf(normalize(published?.layout));savedKey=saved?.layout?keyOf(normalize(saved.layout)):null;retry=false;
   publicAt=published?.updatedAt??null;draftAt=saved?.updatedAt??null;
   const showHistory=editing&&shared;
-  $('historyPanel').hidden=!showHistory;$('publicationLabel').hidden=!showHistory;
+  $('historyPanel').hidden=!showHistory;$('publicationLabel').hidden=!showHistory;$('nicknamePanel').hidden=!showHistory;
+  $('editorNickname').value='';$('nicknameNotice').textContent='';
   if(!showHistory){
     revisions=[];$('historyList').replaceChildren();$('revisionName').value='';$('publicationName').value='';$('historyNotice').textContent='';
   }
@@ -104,7 +110,13 @@ async function refresh(){
   select(Object.keys(defaults)[0]);if(editing)scene.select?.(selected);editorButtons();
   $('layoutNotice').hidden=admin||!failure;
   if(failure&&admin)throw failure;
-  if(showHistory)await updateHistory();
+  if(showHistory){
+    await Promise.all([updateHistory(),store.getNickname().then(name=>{
+      $('editorNickname').value=name??'';
+    }).catch(e=>{
+      $('nicknameNotice').textContent=e.message;
+    })]);
+  }
 }
 async function action(work) {
   if (busy) return;
@@ -233,6 +245,18 @@ async function start(){
   window.addEventListener('blur',resetStick);
   $('loginForm').onsubmit=event=>{event.preventDefault();action(async()=>{say('Входим…');const pwd=$('editorPassword');try{await store.signIn($('editorEmail').value.trim(),pwd.value);}finally{pwd.value='';}await refresh();say(editing?'Вход выполнен.':'Нет доступа к редактору.');});};
   $('signOut').onclick=()=>action(async()=>{if(pending()&&keyOf(layout)!==savedKey&&!window.confirm('Выйти без сохранения изменений?'))return;await store.signOut();await refresh();say('Вы вышли из редактора.');});
+  $('nicknameForm').onsubmit=event=>{
+    event.preventDefault();
+    if(!editing||!shared||busy)return;
+    const field=$('editorNickname'), name=field.value.trim();
+    if(!/^[\p{L}\p{N} _.-]{2,32}$/u.test(name)){$('nicknameNotice').textContent='Введите от 2 до 32 символов: буквы, цифры, пробел, точку, дефис или подчёркивание.';return;}
+    action(async()=>{
+      try{
+        field.value=await store.setNickname(name);
+        $('nicknameNotice').textContent='Псевдоним сохранён. Он появится в будущих публикациях.';
+      }catch(e){$('nicknameNotice').textContent=e.message;}
+    });
+  };
   $('historyList').onchange=showRevision;
   $('renameRevision').onclick=()=>action(async()=>{
     const r=selectedRevision(), name=$('revisionName').value.trim();
