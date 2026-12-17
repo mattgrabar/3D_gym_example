@@ -1,4 +1,5 @@
 import {supabaseUrl,supabasePublishableKey} from './gym-config.js';
+import {invitesEnabled} from './invite-config.js';
 const url=supabaseUrl.trim().replace(/\/+$/,''), key=supabasePublishableKey.trim(), table='prime_gym_layouts', prefix='primeGym.hall12x20.v2.';
 export const mode=url||key?'supabase':'local';
 let library,connection;
@@ -43,6 +44,13 @@ export async function publishDraft(){
 }
 async function editorFor(c,user){
  if(!user?.id)return null;
+ if(invitesEnabled){
+  const {data,error}=await c.rpc('prime_gym_editor_access').maybeSingle();
+  if(error||(data&&typeof data.active!=='boolean'))throw Error('Не удалось проверить доступ к редактору.');
+  if(!data)return null;
+  const email=typeof user.email==='string'&&!user.email.endsWith('@prime-gym.invalid')?user.email:'';
+  return {email,active:data.active,expiresAt:data.expires_at??null,serverTime:data.server_time??null};
+ }
  const {data,error}=await c.from('prime_gym_editors').select('user_id').eq('user_id',user.id).maybeSingle();
  if(error)throw Error('Не удалось проверить доступ к редактору.');
  return data?{email:user.email??''}:null;

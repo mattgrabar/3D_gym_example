@@ -168,16 +168,89 @@ function setNicknameDisclosure(nickname){
   $('nicknameDetails').open=!nickname;
   $('editNickname').textContent=nickname?'Изменить псевдоним':'Указать псевдоним';
 }
-async function refresh(){
+const expiredAccess='24 часа доступа к редактору истекли. Сам 3D-тур доступен без входа.';
+const uncheckedAccess='Не удалось подтвердить, что срок доступа ещё действует. Войдите снова после восстановления связи. Сам 3D-тур открыт без входа.';
+let expiryTimer,expiryGeneration=0, timedEditor=false, expiryCutoff=Infinity, expirySuspended=false;
+function suspendExpiryUI(){
+  if(expirySuspended)return;
+  expirySuspended=true;
+  $('scene').style.visibility='hidden';
+  $('editorBody').hidden=true;$('editorExtras').hidden=true;
+  scene.setEditor?.(false);
+  say('Проверяем срок доступа к редактору…');
+}
+function resumeExpiryUI(){
+  if(!expirySuspended)return;
+  expirySuspended=false;$('scene').style.visibility='';
+  if(editing){
+    scene.setLayout(layout);scene.setEditor?.(true);scene.select?.(selected);
+    $('editorBody').hidden=false;$('editorExtras').hidden=!shared;
+  }
+}
+function checkedAccess(){
+  let timeout;
+  return Promise.race([store.getEditor(),new Promise((_,reject)=>{
+    timeout=setTimeout(()=>reject(Error('Проверка доступа не отвечает.')),4000);
+  })]).finally(()=>clearTimeout(timeout));
+}
+function stopExpiryCheck(){
+  clearTimeout(expiryTimer);expiryTimer=undefined;timedEditor=false;expiryCutoff=Infinity;
+  return ++expiryGeneration;
+}
+function planExpiryCheck(access,generation){
+  clearTimeout(expiryTimer);expiryTimer=undefined;
+  const ends=Date.parse(access?.expiresAt), server=Date.parse(access?.serverTime);
+  timedEditor=access?.active===true&&Number.isFinite(ends);
+  if(!timedEditor)return;
+  // This timer only asks the server. It never grants access.
+  const remaining=ends-(Number.isFinite(server)?server:Date.now());
+  expiryCutoff=performance.now()+Math.max(0,remaining);
+  expiryTimer=setTimeout(()=>void recheckExpiry(generation),Math.max(0,Math.min(remaining,86400000)));
+}
+async function recheckExpiry(generation=expiryGeneration){
+  if(generation!==expiryGeneration||!timedEditor||!editing)return;
+  if(performance.now()>=expiryCutoff)suspendExpiryUI();
+  if(busy){clearTimeout(expiryTimer);expiryTimer=setTimeout(()=>void recheckExpiry(generation),750);return;}
+  let access, failed=false;
+  try{access=await checkedAccess();}
+  catch{failed=true;}
+  if(generation!==expiryGeneration||!timedEditor||!editing)return;
+  if(busy){clearTimeout(expiryTimer);expiryTimer=setTimeout(()=>void recheckExpiry(generation),750);return;}
+  if(failed&&performance.now()<expiryCutoff){
+    clearTimeout(expiryTimer);expiryTimer=setTimeout(()=>void recheckExpiry(generation),Math.min(5000,Math.max(0,expiryCutoff-performance.now())));return;
+  }
+  if(access?.active===true){resumeExpiryUI();planExpiryCheck(access,generation);return;}
+  stopExpiryCheck();editing=false;
+  const hadCopy=Boolean(copy);copy=null;if(hadCopy)copyUnloadGuard();
+  scene.setEditor?.(false);
+  layout=normalize(null);scene.setLayout(layout);
+  selected=null;
+  $('objects').value='';for(const field of fields)field.value='';
+  $('copyPublicationName').value='';$('copySource').textContent='';
+  revisions=[];$('historyList').replaceChildren();$('editorNickname').value='';$('revisionName').value='';$('publicationName').value='';
+  $('nicknameNotice').textContent='';$('historyNotice').textContent='';
+  ownerInvites=false;$('invitePanel').hidden=true;$('inviteList').replaceChildren();clearInvite();inviteSay('');
+  savedKey=null;draftAt=null;retry=false;
+  $('editorBody').hidden=true;$('editorExtras').hidden=true;
+  resumeExpiryUI();
+  const notice=failed?uncheckedAccess:access?.active===false?expiredAccess:'Доступ к редактору больше недоступен. Сам 3D-тур открыт без входа.';
+  say(notice);
+  await action(async()=>{
+    try{await refresh({guestOnly:failed});}catch{}
+    say(editing?'Доступ к редактору подтверждён.':notice);
+  });
+}
+async function refresh({guestOnly=false}={}){
+  const generation=stopExpiryCheck();
   let published=null,saved=null,editor=null,failure=null;
   try{published=await store.loadPublished();}catch(e){failure=e;}
-  if(admin){
+  if(admin&&!guestOnly){
     try{
       editor=store.mode==='local'?{email:''}:await store.getEditor();
-      if(editor)saved=await store.loadDraft();
+      if(editor&&editor.active!==false)saved=await store.loadDraft();
     }catch(e){failure||=e;}
   }
-  editing=Boolean(admin&&editor&&!failure);
+  editing=Boolean(admin&&editor&&editor.active!==false&&!failure);
   const loaded=editing?(saved?.layout||published?.layout):published?.layout;
   layout=normalize(loaded);
   publicKey=keyOf(normalize(published?.layout));savedKey=saved?.layout?keyOf(normalize(saved.layout)):null;retry=false;
@@ -191,8 +264,12 @@ async function refresh(){
     revisions=[];$('historyList').replaceChildren();$('revisionName').value='';$('publicationName').value='';$('historyNotice').textContent='';
   }
   scene.setLayout(layout);scene.setEditor?.(editing);showMode(editing?'overview':currentMode);
-  $('editorBody').hidden=!editing;$('loginForm').hidden=!admin||store.mode==='local'||!!editor;
-  $('signOut').hidden=!admin||store.mode==='local'||!editor;$('editorIdentity').textContent=editor?.email||'';$('firstPerson').disabled=editing;
+  $('editorBody').hidden=!editing;$('loginForm').hidden=!admin||store.mode==='local'||Boolean(editor&&editor.active!==false);
+  $('signOut').hidden=!admin||store.mode==='local'||!editor;
+  const date=Date.parse(editor?.expiresAt);
+  $('editorIdentity').textContent=editor?.active===false?expiredAccess:Number.isFinite(date)?'Доступ к редактору до '+new Date(date).toLocaleString('ru-RU'):editor?.email||'';
+  $('firstPerson').disabled=editing;
+  if(editing)planExpiryCheck(editor,generation);
   select(Object.keys(defaults)[0]);if(editing)scene.select?.(selected);editorButtons();
   $('layoutNotice').hidden=admin||!failure;
   if(failure&&admin)throw failure;
@@ -272,13 +349,15 @@ function buildInviteUI(){
   const recovery=form.querySelector('a[href="./recovery/"]');if(recovery)recovery.id='emailRecovery';
   const panel=document.createElement('section');
   panel.id='invitePanel';panel.hidden=true;panel.setAttribute('aria-labelledby','inviteTitle');
-  panel.innerHTML='<h2 id="inviteTitle">Приглашения редакторам</h2><p>Ссылка одноразовая. Передайте её лично; сайт не отправляет сообщения.</p><div class="editor-buttons"><button id="createInvite" type="button">Создать приглашение</button></div><div id="newInvite" hidden><label>Новая ссылка<input id="inviteLink" type="url" readonly></label><button id="copyInvite" type="button">Скопировать ссылку</button></div><ul id="inviteList"></ul><p id="inviteNotice" role="status" aria-live="polite"></p>';
+  panel.innerHTML='<h2 id="inviteTitle">Приглашения редакторам</h2><p>Ссылка одноразовая. Доступ на 24 часа начинается при успешной активации, не при выпуске ссылки. Передайте её лично; сайт не отправляет сообщения.</p><div class="editor-buttons"><button id="createInvite" type="button">Создать приглашение</button></div><div id="newInvite" hidden><label>Новая ссылка<input id="inviteLink" type="url" readonly></label><button id="copyInvite" type="button">Скопировать ссылку</button></div><ul id="inviteList"></ul><p id="inviteNotice" role="status" aria-live="polite"></p>';
   $('editorExtras').append(panel);
 }
 async function start(){
   buildEditorExtras();
   buildCopyUI();
   buildInviteUI();
+  window.addEventListener('focus',()=>void recheckExpiry());
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)void recheckExpiry();});
   $('tourPanel').hidden = admin;
   $('editorPanel').hidden = !admin;
   (admin ? $('adminLink') : document.querySelector('nav a')).setAttribute('aria-current','page');
@@ -399,7 +478,7 @@ async function start(){
       if(invitesEnabled&&$('loginMode').value==='login')await store.signInByUsername($('editorLogin').value.trim(),pwd.value);
       else await store.signIn($('editorEmail').value.trim(),pwd.value);
     }finally{pwd.value='';}
-    await refresh();say(editing?'Вход выполнен.':'Нет доступа к редактору.');
+    await refresh();say(editing?'Вход выполнен.':$('editorIdentity').textContent===expiredAccess?expiredAccess:'Нет доступа к редактору.');
   });};
   $('signOut').onclick=()=>action(async()=>{if(copyDirty()&&!window.confirm('Выйти и отбросить правки в копии?'))return;if((copy?keyOf(copy.main)!==publicKey&&keyOf(copy.main)!==savedKey:pending()&&keyOf(layout)!==savedKey)&&!window.confirm('Выйти без сохранения изменений?'))return;await store.signOut();leaveCopy();await refresh();say('Вы вышли из редактора.');});
   $('nicknameForm').onsubmit=event=>{
