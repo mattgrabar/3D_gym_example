@@ -6,6 +6,15 @@ const obj=(x:unknown):Obj=>x&&typeof x==='object'&&!Array.isArray(x)?x as Obj:{}
 const row=(x:unknown)=>obj(Array.isArray(x)?x[0]:x);
 const str=(x:unknown)=>typeof x==='string'?x:'';
 const uid=(x:unknown)=>str(obj(x).id||obj(obj(x).user).id);
+const strongPassword=(value:string)=>Array.from(value).length>=12&&bytes(value).length<=72&&/\p{L}/u.test(value)&&/[^\p{L}\s]/u.test(value);
+const alias=(invite:string)=>'prime-editor-'+invite+'@prime-gym.invalid';
+function matchesProvisioned(value:unknown,id:string,invite:string,username?:string){
+  const outer=obj(value);
+  const user=typeof outer.id==='string'?outer:obj(outer.user), meta=obj(user.app_metadata);
+  const name=str(meta.prime_username);
+  return uid(user)===id&&user.email===alias(invite)&&meta.prime_invite_id===invite&&
+    meta.prime_flow==='owner_selected'&&NAME.test(name)&&(username===undefined||name===username);
+}
 const bytes=(s:string)=>new TextEncoder().encode(s);
 const PAGES_ORIGIN='https://mattgrabar.github.io';
 function isProjectOrigin(base:string){
@@ -37,9 +46,10 @@ function inviteHandler(cfg:Config, deps:{fetch?:typeof fetch; random?:Crypto}={}
   const publicHeaders={'apikey':cfg.publicKey,'Content-Type':'application/json'};
   const serviceHeaders={'apikey':cfg.service,'Authorization':'Bearer '+cfg.service,'Content-Type':'application/json'};
   const hash=async(s:string)=>hex(new Uint8Array(await crypt.subtle.digest('SHA-256',bytes(s))));
-  let rateKey:Promise<CryptoKey>|undefined;
-  const bucketHash=async(s:string)=>hex(new Uint8Array(await crypt.subtle.sign('HMAC',
-    await(rateKey??=crypt.subtle.importKey('raw',bytes(cfg.service),{name:'HMAC',hash:'SHA-256'},false,['sign'])),bytes('prime-gym-ratelimit:'+s))));
+  let hmacKey:Promise<CryptoKey>|undefined;
+  const derive=async(domain:string,value:string)=>hex(new Uint8Array(await crypt.subtle.sign('HMAC',
+    await(hmacKey??=crypt.subtle.importKey('raw',bytes(cfg.service),{name:'HMAC',hash:'SHA-256'},false,['sign'])),bytes(domain+':'+value))));
+  const bucketHash=(value:string)=>derive('prime-gym-ratelimit',value);
   async function json(path:string,headers:Record<string,string>,body?:Obj){
     const r=await send(base+path,{method:body===undefined?'GET':'POST',headers,body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(7000),redirect:'error'});
     let value:unknown=null;try{value=await r.json();}catch{}
@@ -94,8 +104,14 @@ function inviteHandler(cfg:Config, deps:{fetch?:typeof fetch; random?:Crypto}={}
         if(!await rate('owner:'+a+':principal:'+owner,12))return limited();
         const ownerError=(status:number)=>status>=500?fail(503,unavailable):fail(403,'Действие доступно только владельцу.');
         if(a==='list'){
-          const r=await rpc('prime_owner_list_invites',{p_owner_id:owner});
-          return r.ok&&Array.isArray(r.value)?ok({invites:r.value.map(row).map(x=>({id:x.invite_id,createdAt:x.created_at,expiresAt:x.expires_at,status:x.status}))}):ownerError(r.status);
+          const r=await rpc('prime_owner_list_signups',{p_owner_id:owner});
+          if(!r.ok||!Array.isArray(r.value))return ownerError(r.status);
+          const invites=r.value.map(row).filter(x=>UUID.test(str(x.invite_id))).map(x=>{
+            const username=str(x.username), status=str(x.status);
+            return {id:x.invite_id,username:NAME.test(username)?username:null,createdAt:str(x.created_at),expiresAt:str(x.expires_at),
+              status:['provisioning','active','pending','used','expired','revoked'].includes(status)?status:'unavailable'};
+          });
+          return ok({invites});
         }
         if(a==='revoke'){
           const id=str(p.inviteId);
@@ -106,10 +122,42 @@ function inviteHandler(cfg:Config, deps:{fetch?:typeof fetch; random?:Crypto}={}
         }
         const ttl=p.ttlSeconds??86400;
         if(typeof ttl!=='number'||!Number.isInteger(ttl)||ttl<300||ttl>86400)return fail(400,'Неверный срок приглашения.');
-        const token=hex(crypt.getRandomValues(new Uint8Array(32)));
-        const r=await rpc('prime_owner_create_invite',{p_owner_id:owner,p_token_hash:await hash(token),p_ttl_seconds:ttl});
-        const expiresAt=str(r.value)||str(row(r.value).expires_at);
-        return r.ok&&expiresAt?ok({token,expiresAt}):ownerError(r.status);
+        const username=str(p.username),password=str(p.password),operationId=str(p.operationId);
+        if(!UUID.test(operationId)||!NAME.test(username)||/^[a-f0-9]{32}$/.test(username)||!strongPassword(password))
+          return fail(400,'Проверьте логин и пароль. Пароль: от 12 символов, до 72 байт, с буквами и цифрой или специальным знаком.');
+        const token=await derive('prime-gym-owner-invite-v1',JSON.stringify([base,owner.toLowerCase(),operationId.toLowerCase(),username]));
+        const seed={p_owner_id:owner,p_token_hash:await hash(token),p_operation_id:operationId,p_username:username,p_ttl_seconds:ttl};
+        const prepared=await rpc('prime_owner_prepare_signup',seed);
+        if(!prepared.ok)return prepared.status===403?ownerError(403):prepared.status>=500?fail(503,unavailable):fail(409,'Не удалось подготовить приглашение. Проверьте логин или повторите ту же операцию.');
+        const reservation=row(prepared.value), invite=str(reservation.invite_id), expiresAt=str(reservation.expires_at);
+        if(!UUID.test(invite)||!expiresAt)return fail(409,'Приглашение недоступно. Проверьте логин или повторите ту же операцию.');
+        const email=alias(invite);
+        let id=str(reservation.provisional_user_id), requiresProof=Boolean(id);
+        if(!id){
+          const created=await json('/auth/v1/admin/users',serviceHeaders,{email,password,email_confirm:true,
+            app_metadata:{prime_invite_id:invite,prime_username:username,prime_flow:'owner_selected'}});
+          if(created.ok){
+            id=uid(created.value);
+            if(!UUID.test(id)||!matchesProvisioned(created.value,id,invite,username))return fail(503,unavailable);
+          }else{
+            // A concurrent retry or ambiguous Auth response may have created exactly this managed user.
+            // Re-read the reservation; never overwrite or delete any Auth identity.
+            const recovered=await rpc('prime_owner_prepare_signup',seed);
+            const candidate=row(recovered.value);
+            id=recovered.ok&&candidate.invite_id===invite?str(candidate.provisional_user_id):'';
+            requiresProof=true;
+          }
+        }
+        if(!UUID.test(id))return fail(503,unavailable);
+        if(requiresProof){
+          const proof=await credentials(email,password);
+          if(proof.status===429)return limited();
+          if(proof.status>=500)return fail(503,unavailable);
+          if(!proof.ok||!matchesProvisioned(proof.value,id,invite,username))return fail(409,'Не удалось подтвердить исходный пароль. Повторите операцию с тем же паролем.');
+        }
+        const bound=await rpc('prime_owner_bind_signup',{p_token_hash:seed.p_token_hash,p_owner_id:owner,p_operation_id:operationId,p_username:username,p_user_id:id});
+        if(!bound.ok||bound.value!==true)return bound.status>=500?fail(503,unavailable):fail(409,'Приглашение недоступно. Ссылка не выдана.');
+        return ok({token,expiresAt});
       }
       if(cfg.mode==='smoke'&&(origin||!matchSmoke(req.headers.get('x-prime-smoke-key')||'',cfg.smokeKey||'')))return fail(503,unavailable);
       // Untrusted network headers deliberately never enter rate-limit decisions.
@@ -129,40 +177,30 @@ function inviteHandler(cfg:Config, deps:{fetch?:typeof fetch; random?:Crypto}={}
         return ok({access_token:session.access_token,refresh_token:session.refresh_token});
       }
       const token=str(p.token);
-      if(!TOKEN.test(token)||!NAME.test(username)||password.length<12||bytes(password).length>72)return fail(400,'Проверьте приглашение. Логин: 3–32 латинских символа, цифры и подчёркивание, начинается с буквы. Пароль: от 12 символов, не больше 72 байт.');
-      if(!await rate(a+':name:'+username,5)||!await rate(a+':token:'+token,5))return limited();
+      if(!TOKEN.test(token)||!strongPassword(password)||Object.hasOwn(p,'username'))
+        return fail(400,'Проверьте приглашение и пароль, который вы получили от владельца.');
+      if(!await rate(a+':token:'+token,5))return limited();
       if(cfg.mode==='smoke')return fail(409,badInvite);
       const claim={p_token_hash:await hash(token),p_lease_id:crypt.randomUUID()};
-      const locked=await rpc('prime_invite_claim',{...claim,p_username:username}), invite=str(row(locked.value).invite_id);
-      if(!locked.ok||!UUID.test(invite))return locked.status>=500?fail(503,unavailable):fail(409,badInvite);
-      const email='prime-editor-'+invite+'@prime-gym.invalid';
-      const provisional=async()=>{
-        const r=await rpc('prime_invite_provisional',claim);
-        if(!r.ok)throw Error();return str(row(r.value).user_id);
-      };
-      const prove=async(id:string)=>{
-        const login=await credentials(email,password);
-        return login.ok&&uid(login.value)===id;
-      };
-      let id=await provisional();
-      if(id){
-        if(!await prove(id)){await rpc('prime_invite_release',claim);return fail(409,badInvite);}
-      }else{
-        const r=await json('/auth/v1/admin/users',serviceHeaders,{email,password,email_confirm:true,
-          app_metadata:{prime_invite_id:invite,prime_username:username}});
-        id=r.ok?uid(r.value):'';
-        if(!UUID.test(id)){
-          // An ambiguous Auth write may have succeeded. Never delete or overwrite
-          // an existing identity. The same token and original password can recover it.
-          if(r.status>=500)return fail(503,unavailable);
-          id=await provisional();
-          if(!UUID.test(id)||!await prove(id)){await rpc('prime_invite_release',claim);return fail(409,badInvite);}
-        }
+      const locked=await rpc('prime_invite_claim_signup',claim), record=row(locked.value);
+      const invite=str(record.invite_id), id=str(record.user_id);
+      if(!locked.ok||!UUID.test(invite)||!UUID.test(id))return locked.status>=500?fail(503,unavailable):fail(409,badInvite);
+      const proof=await credentials(alias(invite),password);
+      if(proof.status>=500)return fail(503,unavailable);
+      if(!proof.ok||!matchesProvisioned(proof.value,id,invite)){
+        await rpc('prime_invite_release',claim);
+        return proof.status===429?limited():fail(409,badInvite);
       }
       const bind={...claim,p_user_id:id};
-      try{const r=await rpc('prime_invite_finalize',bind);if(r.ok&&r.value===true)return ok({ok:true});}catch{}
-      const status=await rpc('prime_invite_status',bind);
-      return status.ok&&status.value===true?ok({ok:true}):fail(503,unavailable);
+      // Exact same lease+user may be retried if the first response was lost; never extend its expiry.
+      for(let attempt=0;attempt<2;attempt++){
+        try{
+          const result=await rpc('prime_invite_activate_signup',bind), expiresAt=str(result.value);
+          if(result.ok&&expiresAt&&Number.isFinite(Date.parse(expiresAt)))return ok({ok:true,expiresAt});
+          if(result.status<500)return fail(409,badInvite);
+        }catch{}
+      }
+      return fail(503,unavailable);
     }catch{return fail(503,unavailable);}
   };
 }
