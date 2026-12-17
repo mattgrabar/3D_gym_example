@@ -111,3 +111,13 @@ export async function publishVersionCopy(id,publishedAt,name,layout){
   p_source_id:id,p_expected_published_at:publishedAt,p_name:revisionName(name),p_layout:layout,
  },'Не удалось подтвердить публикацию копии. Если результат неизвестен, проверьте историю перед повтором.'));
 }
+
+export async function archiveRevision(id,publishedAt){
+ const {data,error}=await(await client()).rpc('prime_gym_archive_revision',{
+  p_id:id,p_expected_published_at:publishedAt,
+ }).maybeSingle();
+ if(error?.code==='22023')throw Object.assign(Error('Нельзя удалить текущую опубликованную версию.'),{archiveCode:error.code});
+ if(error?.code==='P0002')throw Object.assign(Error('Этой версии больше нет в истории.'),{archiveCode:error.code});
+ if(error||!data)throw historyFailure(error,'Не удалось подтвердить удаление. Обновите список версий.');
+ return data;
+}

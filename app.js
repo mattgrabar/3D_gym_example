@@ -34,6 +34,9 @@ function editorButtons(){
   const restoreBlock=copy?'Сначала завершите редактирование копии.':unsaved||retry?'Сначала завершите публикацию либо отмените правки или обновите страницу.':revision&&revision.created_at===publicAt?'Эта версия уже опубликована.':'';
   $('restoreRevision').disabled=busy||!editing||!revision||Boolean(restoreBlock);
   $('restoreRevision').title=restoreBlock;$('restoreHint').textContent=restoreBlock;
+  const deleteBlock=!publicAt?'Не удалось определить текущую публикацию.':revision?.created_at===publicAt?'Нельзя удалить текущую версию.':copy?'Сначала завершите редактирование копии.':'';
+  $('deleteRevision').disabled=busy||!editing||!revision||Boolean(deleteBlock);
+  $('deleteRevision').title=deleteBlock;$('deleteHint').textContent=revision?deleteBlock:'';
   $('publicationName').disabled=busy;$('revisionName').disabled=busy;
   $('saveNickname').disabled=busy||!editing;$('editorNickname').disabled=busy||!editing;
 
@@ -191,6 +194,10 @@ function buildCopyUI(){
   const button=document.createElement('button');
   button.id='editVersionCopy';button.type='button';button.textContent='Редактировать копию';
   $('restoreRevision').after(button);
+  const remove=document.createElement('button'), hint=document.createElement('p');
+  remove.id='deleteRevision';remove.type='button';remove.textContent='Удалить';remove.setAttribute('aria-describedby','deleteHint');remove.disabled=true;
+  hint.id='deleteHint';hint.setAttribute('aria-live','polite');
+  button.after(remove);remove.closest('.editor-buttons').after(hint);
   const panel=document.createElement('section');
   panel.id='copyMode';panel.hidden=true;panel.setAttribute('aria-labelledby','copyTitle');
   panel.innerHTML='<h3 id="copyTitle">Редактирование копии</h3><p id="copySource"></p><p>Исходная версия и обычный черновик не изменятся.</p><label>Название новой версии<input id="copyPublicationName" maxlength="80"></label><div class="editor-buttons"><button id="publishVersionCopy" class="primary" type="button">Опубликовать изменения</button><button id="cancelVersionCopy" type="button">Вернуться к черновику</button></div>';
@@ -378,6 +385,27 @@ async function start(){
     catch(e){if(e.conflict)await updateHistory();throw e;}
     await updateHistory();say('Название версии обновлено.');
   });
+  $('deleteRevision').onclick=()=>{
+    const r=selectedRevision();
+    if(busy||!editing||!shared||copy||!r||!publicAt||r.created_at===publicAt)return;
+    if(!window.confirm('Удалить версию «'+r.name+'» из истории? Текущая публикация и обычный черновик не изменятся.'))return;
+    action(async()=>{
+      try{await store.archiveRevision(r.id,publicAt);}
+      catch(e){
+        if(e?.conflict||e?.archiveCode==='22023'){
+          try{
+            const live=await store.loadPublished();
+            if(live?.updatedAt){publicAt=live.updatedAt;publicKey=keyOf(normalize(live.layout));}
+          }catch{}
+        }
+        if(e?.conflict||e?.archiveCode)await updateHistory(true);
+        throw e;
+      }
+      revisions=revisions.filter(item=>String(item.id)!==String(r.id));
+      for(const option of $('historyList').options)if(option.value===String(r.id)){option.remove();break;}
+      showRevision();await updateHistory(true);say('Версия удалена из истории. Действующий тур не изменился.');
+    });
+  };
   $('restoreRevision').onclick=()=>{
     const r=selectedRevision();
     if(!editing||!shared||busy||copy||!r||r.created_at===publicAt||(pending()&&keyOf(layout)!==savedKey)||retry)return;
