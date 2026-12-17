@@ -347,6 +347,7 @@ function buildInviteUI(){
   selector.append('Способ входа');
   const mode=document.createElement('select');mode.id='loginMode';
   mode.add(new Option('По почте','email'));mode.add(new Option('По логину','login'));
+  mode.value=invitesEnabled&&shared?'login':'email';
   selector.append(mode);email.before(selector);
   const label=document.createElement('label');label.id='editorLoginLabel';label.hidden=true;label.append('Логин');
   const login=document.createElement('input');login.id='editorLogin';login.autocomplete='username';login.maxLength=32;login.disabled=true;
