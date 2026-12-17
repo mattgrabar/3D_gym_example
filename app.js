@@ -44,7 +44,6 @@ function editorButtons(){
   $('inviteUsername').readOnly=Boolean(inviteAttempt);
   $('invitePassword').disabled=busy||!ownerInvites;$('invitePasswordAgain').disabled=busy||!ownerInvites;
   $('newInviteAttempt').hidden=!inviteAttempt;$('newInviteAttempt').disabled=busy;
-  $('saveNickname').disabled=busy||!editing;$('editorNickname').disabled=busy||!editing;
 
 }
 function selectedRevision(){return revisions.find(r=>String(r.id)===$('historyList').value);}
@@ -164,20 +163,10 @@ function change(id, transform) {
   editorButtons();
 }
 function buildEditorExtras(){
-  const nickname=$('nicknamePanel'), history=$('historyPanel');
+  $('nicknamePanel')?.remove();
   const extras=document.createElement('div');
   extras.id='editorExtras';extras.className='editor-extras';extras.hidden=true;
-  const details=document.createElement('details'), summary=document.createElement('summary');
-  details.id='nicknameDetails';summary.id='editNickname';summary.textContent='Указать псевдоним';
-  const form=$('nicknameForm'), explanation=nickname.querySelector('h2')?.nextElementSibling;
-  form.before(details);details.append(summary);
-  if(explanation&&explanation!==details&&explanation!==form)details.append(explanation);
-  details.append(form);
-  document.querySelector('.workbench').after(extras);extras.append(history,nickname);
-}
-function setNicknameDisclosure(nickname){
-  $('nicknameDetails').open=!nickname;
-  $('editNickname').textContent=nickname?'Изменить псевдоним':'Указать псевдоним';
+  document.querySelector('.workbench').after(extras);extras.append($('historyPanel'));
 }
 const expiredAccess='24 часа доступа к редактору истекли. Сам 3D-тур доступен без входа.';
 const uncheckedAccess='Не удалось подтвердить, что срок доступа ещё действует. Войдите снова после восстановления связи. Сам 3D-тур открыт без входа.';
@@ -238,8 +227,8 @@ async function recheckExpiry(generation=expiryGeneration){
   selected=null;
   $('objects').value='';for(const field of fields)field.value='';
   $('copyPublicationName').value='';$('copySource').textContent='';
-  revisions=[];$('historyList').replaceChildren();$('editorNickname').value='';$('revisionName').value='';$('publicationName').value='';
-  $('nicknameNotice').textContent='';$('historyNotice').textContent='';
+  revisions=[];$('historyList').replaceChildren();$('revisionName').value='';$('publicationName').value='';
+  $('historyNotice').textContent='';
   ownerInvites=false;$('invitePanel').hidden=true;$('inviteList').replaceChildren();clearInvite();clearInviteAttempt();inviteSay('');
   savedKey=null;draftAt=null;retry=false;
   $('editorBody').hidden=true;$('editorExtras').hidden=true;
@@ -268,9 +257,7 @@ async function refresh({guestOnly=false}={}){
   publicAt=published?.updatedAt??null;draftAt=saved?.updatedAt??null;
   const showHistory=editing&&shared;
   $('editorExtras').hidden=!showHistory;
-  setNicknameDisclosure('');
-  $('historyPanel').hidden=!showHistory;$('publicationLabel').hidden=!showHistory;$('nicknamePanel').hidden=!showHistory;
-  $('editorNickname').value='';$('nicknameNotice').textContent='';
+  $('historyPanel').hidden=!showHistory;$('publicationLabel').hidden=!showHistory;
   if(!showHistory){
     revisions=[];$('historyList').replaceChildren();$('revisionName').value='';$('publicationName').value='';$('historyNotice').textContent='';
   }
@@ -286,14 +273,7 @@ async function refresh({guestOnly=false}={}){
   if(failure&&admin)throw failure;
   ownerInvites=false;$('invitePanel').hidden=true;$('inviteList').replaceChildren();clearInvite();clearInviteAttempt();inviteSay('');
   if(showHistory&&invitesEnabled)await updateInvites().catch(()=>{});
-  if(showHistory){
-    await Promise.all([updateHistory(true),store.getNickname().then(name=>{
-      $('editorNickname').value=name??'';
-      setNicknameDisclosure(name);
-    }).catch(e=>{
-      $('nicknameNotice').textContent=e.message;
-    })]);
-  }
+  if(showHistory)await updateHistory(true);
 }
 async function action(work) {
   if (busy) return;
@@ -520,20 +500,6 @@ async function start(){
     await refresh();say(editing?'Вход выполнен.':$('editorIdentity').textContent===expiredAccess?expiredAccess:'Нет доступа к редактору.');
   });};
   $('signOut').onclick=()=>action(async()=>{if(copyDirty()&&!window.confirm('Выйти и отбросить правки в копии?'))return;if((copy?keyOf(copy.main)!==publicKey&&keyOf(copy.main)!==savedKey:pending()&&keyOf(layout)!==savedKey)&&!window.confirm('Выйти без сохранения изменений?'))return;await store.signOut();leaveCopy();await refresh();say('Вы вышли из редактора.');});
-  $('nicknameForm').onsubmit=event=>{
-    event.preventDefault();
-    if(!editing||!shared||busy)return;
-    const field=$('editorNickname'), name=field.value.trim();
-    if(!/^[\p{L}\p{N} _.-]{2,32}$/u.test(name)){$('nicknameNotice').textContent='Введите от 2 до 32 символов: буквы, цифры, пробел, точку, дефис или подчёркивание.';return;}
-    action(async()=>{
-      try{
-        field.value=await store.setNickname(name);
-        setNicknameDisclosure(field.value);
-        $('editNickname').focus({preventScroll:true});
-        $('nicknameNotice').textContent='Псевдоним сохранён. Он появится в будущих публикациях.';
-      }catch(e){$('nicknameNotice').textContent=e.message;}
-    });
-  };
   $('copyPublicationName').oninput=copyUnloadGuard;
   $('editVersionCopy').onclick=()=>action(async()=>{
     const chosen=selectedRevision();
