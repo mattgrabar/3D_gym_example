@@ -13,7 +13,7 @@ function client(){
  library??=new Promise((resolve,reject)=>{const s=document.createElement('script');s.src=new URL('./vendor/supabase/supabase.js',import.meta.url).href;s.onload=()=>typeof globalThis.supabase?.createClient==='function'?resolve(globalThis.supabase):reject(Error('Не удалось запустить Supabase.'));s.onerror=()=>reject(Error('Не удалось загрузить Supabase.'));document.head.append(s);}).catch(e=>{library=null;throw e;});
  return connection??=library.then(api=>api.createClient(url,key,{auth:{storageKey:'primeGym.hall12x20.auth.v1',detectSessionInUrl:false}})).catch(e=>{connection=null;throw e;});
 }
-const row=data=>data?.layout?{layout:data.layout,updatedAt:data.updated_at}:null;
+const row=data=>data?{layout:data.layout,updatedAt:data.updated_at,revisionId:data.revision_id}:null;
 const localRead=stage=>JSON.parse(localStorage.getItem(prefix+stage)||'null');
 function localWrite(stage,layout){const data={layout,updatedAt:new Date().toISOString()};localStorage.setItem(prefix+stage,JSON.stringify(data));return data;}
 export async function loadPublished(){
@@ -25,10 +25,13 @@ export async function loadPublished(){
  return row(data[0]);
 }
 export async function loadDraft(){if(mode==='local')return localRead('draft');const {data,error}=await(await client()).from(table).select('layout,updated_at').eq('stage','draft').maybeSingle();if(error||!data)throw Error('Не удалось загрузить черновик.');return row(data);}
-export async function saveDraft(layout){
+export async function saveDraft(layout,expectedAt){
  if(!layout||typeof layout!=='object'||Array.isArray(layout)||!Object.keys(layout).length||JSON.stringify(layout).length>12000||!Object.entries(layout).every(([id,p])=>/^[-A-Za-z0-9_ ]{1,100}$/.test(id)&&p&&Object.keys(p).length===3&&['x','z','rotation'].every(k=>Object.hasOwn(p,k)&&Number.isFinite(p[k]))))throw Error('Некорректная расстановка.');
  if(mode==='local')return localWrite('draft',layout);
- const {data,error}=await(await client()).from(table).update({layout}).eq('stage','draft').select('layout,updated_at').maybeSingle();
+ let query=(await client()).from(table).update({layout}).eq('stage','draft');
+ if(expectedAt)query=query.eq('updated_at',expectedAt);
+ const {data,error}=await query.select('layout,updated_at').maybeSingle();
+ if(expectedAt&&!error&&!data)throw historyFailure({code:'40001'},'');
  if(error||!data)throw Error('Не удалось сохранить общий черновик. Проверьте подключение и права редактора.');
  return row(data);
 }
@@ -59,3 +62,32 @@ export async function signIn(email,password){
  return editor;
 }
 export async function signOut(){if(mode==='local')return;const {error}=await(await client()).auth.signOut({scope:'local'});if(error)throw Error('Не удалось выйти.');}
+
+function historyFailure(error,message){
+ if(error?.code==='40001')return Object.assign(new Error('Версия изменилась в другой вкладке или на другом устройстве.'),{conflict:true});
+ return new Error(message);
+}
+function revisionName(name){
+ const clean=name?.trim();
+ if(!clean||clean.length>80||/[\u0000-\u001f\u007f]/.test(clean))throw Error('Введите название версии до 80 символов.');
+ return clean;
+}
+async function rpcOne(rpc,args,message){
+ const {data,error}=await(await client()).rpc(rpc,args).maybeSingle();
+ if(error||!data)throw historyFailure(error,message);
+ return data;
+}
+export async function publishNamed(name,draftAt,publishedAt){
+ return row(await rpcOne('prime_gym_publish_named',{p_name:revisionName(name),p_expected_draft_at:draftAt,p_expected_published_at:publishedAt},'Не удалось подтвердить публикацию версии.'));
+}
+export async function loadHistory(){
+ const {data,error}=await(await client()).rpc('prime_gym_history');
+ if(error||!Array.isArray(data))throw Error('История публикаций недоступна.');
+ return data;
+}
+export async function renameRevision(id,name,expectedName){
+ return rpcOne('prime_gym_rename_revision',{p_id:id,p_name:revisionName(name),p_expected_name:expectedName},'Не удалось переименовать версию.');
+}
+export async function restoreRevision(id,publishedAt){
+ return row(await rpcOne('prime_gym_restore_revision',{p_id:id,p_expected_published_at:publishedAt},'Не удалось подтвердить восстановление версии.'));
+}
