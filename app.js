@@ -2,13 +2,16 @@ import * as store from './store.js';
 
 const $ = id => document.getElementById(id);
 const admin = new URLSearchParams(location.search).get('admin') === '1';
-let scene, defaults, layout, selected, editing = false, dirty = false, draft = false, busy = false;
+let scene, defaults, layout, selected, editing = false, busy = false;
 let currentMode = 'overview';
 const fields = ['coordX','coordZ','rotation'].map($);
 const say = message => $('status').textContent = message;
+let publicKey, savedKey, retry = false;
+const keyOf = JSON.stringify;
+const pending = () => Boolean(layout && keyOf(layout)!==publicKey);
+const normalize = loaded => Object.fromEntries(Object.entries(defaults).map(([id,pose])=>[id,Object.fromEntries(Object.entries(pose).map(([key,v])=>[key,Number.isFinite(loaded?.[id]?.[key])?loaded[id][key]:v]))]));
 function editorButtons(){
-  $('saveDraft').disabled = busy || !editing || (!dirty && draft);
-  $('publish').disabled = busy || !editing || !draft || dirty;
+  $('publish').disabled = busy || !editing || (!pending() && !retry);
   $('loginButton').disabled=busy;$('signOut').disabled=busy;
 }
 function showMode(mode) {
@@ -34,8 +37,8 @@ function select(id) {
 function change(id, transform) {
   if (!editing || !layout[id]) return;
   layout[id] = {...layout[id],...transform};
-  select(id); dirty = true;
-  say('Есть несохранённые изменения.');
+  select(id);
+  say(pending()?'Есть неопубликованные изменения.':'Расстановка совпадает с опубликованной.');
   editorButtons();
 }
 async function refresh(){
@@ -49,8 +52,9 @@ async function refresh(){
   }
   editing=Boolean(admin&&editor&&!failure);
   const loaded=editing?(saved?.layout||published?.layout):published?.layout;
-  layout=Object.fromEntries(Object.entries(defaults).map(([id,pose])=>[id,Object.fromEntries(Object.entries(pose).map(([key,v])=>[key,Number.isFinite(loaded?.[id]?.[key])?loaded[id][key]:v]))]));
-  dirty=false;draft=Boolean(editing&&saved);scene.setLayout(layout);scene.setEditor?.(editing);showMode(editing?'overview':currentMode);
+  layout=normalize(loaded);
+  publicKey=keyOf(normalize(published?.layout));savedKey=saved?.layout?keyOf(normalize(saved.layout)):null;retry=false;
+  scene.setLayout(layout);scene.setEditor?.(editing);showMode(editing?'overview':currentMode);
   $('editorBody').hidden=!editing;$('loginForm').hidden=!admin||store.mode==='local'||!!editor;
   $('signOut').hidden=!admin||store.mode==='local'||!editor;$('editorIdentity').textContent=editor?.email||'';$('firstPerson').disabled=editing;
   select(Object.keys(defaults)[0]);if(editing)scene.select?.(selected);editorButtons();
@@ -91,8 +95,8 @@ async function start(){
   if (admin) {
     document.title = store.mode==='local'?'Редактор плана · Демо':'Редактор плана · Prime Gym';
     $('headline').innerHTML = 'Редактор плана<span>.</span>';
-    $('subtitle').textContent = 'Расставьте объекты на плане. Сохраните черновик и опубликуйте его, чтобы увидеть изменения в туре.';
-    $('storageNote').textContent = store.mode==='local'?'Локальный деморежим: изменения видны только в этом браузере.':'Черновик доступен редакторам. Публикация обновляет расстановку для всех посетителей.';
+    $('subtitle').textContent = 'Расставьте объекты на плане. Нажмите «Опубликовать изменения», чтобы обновить тур.';
+    $('storageNote').textContent = store.mode==='local'?'Локальный деморежим: изменения видны только в этом браузере.':'Публикация обновляет расстановку для всех посетителей.';
   }
   const [{createScene,equipment,zones},modelBytes]=await Promise.all([import('./scene.js'),downloadModel()]);
   defaults = Object.fromEntries(equipment.map(({id,x,z,rotation=0}) => [id,{x,z,rotation}]));
@@ -183,16 +187,35 @@ async function start(){
   }
   window.addEventListener('blur',resetStick);
   $('loginForm').onsubmit=event=>{event.preventDefault();action(async()=>{say('Входим…');const pwd=$('editorPassword');try{await store.signIn($('editorEmail').value.trim(),pwd.value);}finally{pwd.value='';}await refresh();say(editing?'Вход выполнен.':'Нет доступа к редактору.');});};
-  $('signOut').onclick=()=>action(async()=>{if(dirty&&!window.confirm('Выйти без сохранения изменений?'))return;await store.signOut();await refresh();say('Вы вышли из редактора.');});
-  $('saveDraft').onclick=()=>action(async()=>{
-    const snapshot=structuredClone(layout);
-    await store.saveDraft(snapshot); draft=true;
-    dirty=JSON.stringify(layout)!==JSON.stringify(snapshot);
-    say(dirty?'Черновик сохранён. Есть более новые несохранённые изменения.':'Черновик сохранён. В туре пока ничего не изменилось.');
-  });
+  $('signOut').onclick=()=>action(async()=>{if(pending()&&keyOf(layout)!==savedKey&&!window.confirm('Выйти без сохранения изменений?'))return;await store.signOut();await refresh();say('Вы вышли из редактора.');});
   $('publish').onclick=()=>action(async()=>{
-    await store.publishDraft();
-    say(store.mode==='local'?'Опубликовано в этом браузере. Откройте «3D-тур» для проверки.':'Опубликовано. Посетители увидят новую расстановку при открытии или обновлении тура.');
+    if(!editing||(!pending()&&!retry))return;
+    const snapshot=structuredClone(layout), key=keyOf(snapshot);
+    const publish=async()=>{
+      if(savedKey!==key){
+        say('Сохраняем изменения…');
+        try{await store.saveDraft(snapshot);savedKey=key;}
+        catch{say('Не удалось сохранить изменения. Публикация не запускалась. Повторите попытку.');return;}
+      } else {
+        let saved;
+        try{saved=await store.loadDraft();}
+        catch{say('Не удалось проверить сохранённые изменения. Публикация не запускалась. Повторите попытку.');return;}
+        if(!saved?.layout||keyOf(normalize(saved.layout))!==key){
+          savedKey=null;
+          say('Черновик изменился в другой вкладке или на другом устройстве. Ваши правки остались на плане; проверьте и нажмите ещё раз.');
+          return;
+        }
+      }
+      say('Публикуем расстановку…');
+      let result;
+      try{result=await store.publishDraft();if(!result?.layout)throw Error();}
+      catch{retry=true;say('Изменения сохранены, но публикация не подтверждена. Нажмите кнопку ещё раз.');return;}
+      publicKey=keyOf(normalize(result.layout));retry=false;
+      if(publicKey!==key){savedKey=null;say('Другой редактор изменил сохранённую версию. Ваши правки остались на плане. Проверьте их перед повторной публикацией.');return;}
+      say(pending()?'Опубликована сохранённая версия. Есть более новые изменения.':store.mode==='local'?'Опубликовано в этом браузере.':'Опубликовано. Посетители увидят новую расстановку при открытии или обновлении тура.');
+    };
+    if(navigator.locks?.request)await navigator.locks.request('primeGym.hall12x20.publish',publish);
+    else await publish();
   });
   try { await refresh(); }
   catch(e){
