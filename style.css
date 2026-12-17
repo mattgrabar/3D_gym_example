@@ -41,3 +41,11 @@ footer small{display:block;color:var(--muted);font-size:12px}
 footer a{color:var(--accent);margin-left:6px;text-decoration:underline;text-underline-offset:3px}
 footer a:hover{color:var(--fg)}
 @media(max-width:750px){footer{flex-direction:column;align-items:flex-start}}
+.editor-extras{margin-top:14px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.editor-extras section{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px;min-width:0}
+.editor-extras h2{margin:0 0 10px;font-size:1.2rem}
+.editor-extras summary{cursor:pointer;color:var(--accent);padding-block:5px}
+.editor-extras summary:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.editor-extras p:empty{display:none}
+@media(max-width:750px){.editor-extras{grid-template-columns:1fr}}
+@media(max-width:750px) and (orientation:landscape){.editor-extras{margin-top:14px}}

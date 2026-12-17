@@ -84,6 +84,22 @@ function change(id, transform) {
   say(pending()?'Есть неопубликованные изменения.':'Расстановка совпадает с опубликованной.');
   editorButtons();
 }
+function buildEditorExtras(){
+  const nickname=$('nicknamePanel'), history=$('historyPanel');
+  const extras=document.createElement('div');
+  extras.id='editorExtras';extras.className='editor-extras';extras.hidden=true;
+  const details=document.createElement('details'), summary=document.createElement('summary');
+  details.id='nicknameDetails';summary.id='editNickname';summary.textContent='Указать псевдоним';
+  const form=$('nicknameForm'), explanation=nickname.querySelector('h2')?.nextElementSibling;
+  form.before(details);details.append(summary);
+  if(explanation&&explanation!==details&&explanation!==form)details.append(explanation);
+  details.append(form);
+  document.querySelector('.workbench').after(extras);extras.append(nickname,history);
+}
+function setNicknameDisclosure(nickname){
+  $('nicknameDetails').open=!nickname;
+  $('editNickname').textContent=nickname?'Изменить псевдоним':'Указать псевдоним';
+}
 async function refresh(){
   let published=null,saved=null,editor=null,failure=null;
   try{published=await store.loadPublished();}catch(e){failure=e;}
@@ -99,6 +115,8 @@ async function refresh(){
   publicKey=keyOf(normalize(published?.layout));savedKey=saved?.layout?keyOf(normalize(saved.layout)):null;retry=false;
   publicAt=published?.updatedAt??null;draftAt=saved?.updatedAt??null;
   const showHistory=editing&&shared;
+  $('editorExtras').hidden=!showHistory;
+  setNicknameDisclosure('');
   $('historyPanel').hidden=!showHistory;$('publicationLabel').hidden=!showHistory;$('nicknamePanel').hidden=!showHistory;
   $('editorNickname').value='';$('nicknameNotice').textContent='';
   if(!showHistory){
@@ -113,6 +131,7 @@ async function refresh(){
   if(showHistory){
     await Promise.all([updateHistory(),store.getNickname().then(name=>{
       $('editorNickname').value=name??'';
+      setNicknameDisclosure(name);
     }).catch(e=>{
       $('nicknameNotice').textContent=e.message;
     })]);
@@ -146,6 +165,7 @@ function downloadModel(){
 }
 
 async function start(){
+  buildEditorExtras();
   $('tourPanel').hidden = admin;
   $('editorPanel').hidden = !admin;
   (admin ? $('adminLink') : document.querySelector('nav a')).setAttribute('aria-current','page');
@@ -253,6 +273,8 @@ async function start(){
     action(async()=>{
       try{
         field.value=await store.setNickname(name);
+        setNicknameDisclosure(field.value);
+        $('editNickname').focus({preventScroll:true});
         $('nicknameNotice').textContent='Псевдоним сохранён. Он появится в будущих публикациях.';
       }catch(e){$('nicknameNotice').textContent=e.message;}
     });
