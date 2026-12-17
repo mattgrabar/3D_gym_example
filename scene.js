@@ -34,7 +34,9 @@ export async function createScene(canvas,{onChange,onSelect,onModeChange,onPause
   const events=new AbortController();
   function listen(el,name,fn){el.addEventListener(name,fn,{signal:events.signal});}
   function orient(){eye.rotation.set(pitch,yaw,0,'YXZ');dirty=true;}
-  function stop(){keys.clear();axisX=axisZ=0;gesture=null;}
+  let mouseReady=false,lastMouseX=0,lastMouseY=0;
+  function resetMouse(){mouseReady=false;}
+  function stop(){keys.clear();axisX=axisZ=0;gesture=null;resetMouse();}
   function pause(flag){
     paused=flag;stop();onPause(flag);
     if(flag && document.pointerLockElement===canvas)document.exitPointerLock();
@@ -111,10 +113,19 @@ export async function createScene(canvas,{onChange,onSelect,onModeChange,onPause
   function turn(dx,dy,scale){
     yaw-=dx*scale*gain;pitch=clamp(pitch-dy*scale*gain,-1.34,1.34);orient();
   }
+  function mouseLook(e,locked){
+    const dx=locked?e.movementX:e.clientX-lastMouseX;
+    const dy=locked?e.movementY:e.clientY-lastMouseY;
+    lastMouseX=e.clientX;lastMouseY=e.clientY;
+    // Первый отсчёт задаёт начало движения, в том числе после захвата курсора.
+    if(!mouseReady){mouseReady=true;return;}
+    // Отбрасываем только скачок за одно событие, без сглаживания обычных движений.
+    if(Math.hypot(dx,dy)<=320)turn(dx,dy,.0024);
+  }
   function move(e){
     if(paused)return;
     if(mode==='tour'&&e.pointerType==='mouse'){
-      if(document.pointerLockElement!==canvas)turn(e.movementX,e.movementY,.0036);
+      if(document.pointerLockElement!==canvas)mouseLook(e,false);
       return;
     }
     if(!gesture||gesture.id!==e.pointerId)return;
@@ -137,10 +148,15 @@ export async function createScene(canvas,{onChange,onSelect,onModeChange,onPause
   }
   listen(canvas,'pointerdown',down);listen(canvas,'pointermove',move);
   for(const name of ['pointerup','pointercancel','lostpointercapture'])listen(canvas,name,up);
+  for(const name of ['pointerleave','pointerenter'])listen(canvas,name,e=>{
+    if(e.pointerType==='mouse'&&document.pointerLockElement!==canvas)resetMouse();
+  });
+  listen(document,'fullscreenchange',resetMouse);
   listen(document,'mousemove',e=>{
-    if(!paused&&mode==='tour'&&document.pointerLockElement===canvas)turn(e.movementX,e.movementY,.0024);
+    if(!paused&&mode==='tour'&&document.pointerLockElement===canvas)mouseLook(e,true);
   });
   listen(document,'pointerlockchange',()=>{
+    resetMouse();
     if(!document.pointerLockElement&&!paused&&mode==='tour')pause(true);
   });
   listen(window,'blur',stop);
