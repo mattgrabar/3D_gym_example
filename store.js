@@ -121,3 +121,9 @@ export async function archiveRevision(id,publishedAt){
  if(error||!data)throw historyFailure(error,'Не удалось подтвердить удаление. Обновите список версий.');
  return data;
 }
+
+export async function resetFactory(publishedAt){
+ return row(await rpcOne('prime_gym_reset_factory',{
+  p_expected_published_at:publishedAt,
+ },'Не удалось подтвердить публикацию исходной расстановки. Проверьте историю перед повтором.'));
+}

@@ -18,6 +18,12 @@ function copyUnloadGuard(){
 const keyOf = JSON.stringify;
 const pending = () => Boolean(layout && keyOf(layout)!==publicKey);
 const normalize = loaded => Object.fromEntries(Object.entries(defaults).map(([id,pose])=>[id,Object.fromEntries(Object.entries(pose).map(([key,v])=>[key,Number.isFinite(loaded?.[id]?.[key])?loaded[id][key]:v]))]));
+function factoryResetBlock(){
+  if(copy)return 'Сначала завершите редактирование копии.';
+  if(!publicAt)return 'Не удалось определить текущую публикацию.';
+  if(defaults&&publicKey===keyOf(defaults))return 'Исходная расстановка уже опубликована.';
+  return '';
+}
 function editorButtons(){
   $('publish').disabled = busy || !editing || Boolean(copy) || (!pending() && !retry);
   $('publish').hidden=Boolean(copy);
@@ -37,6 +43,9 @@ function editorButtons(){
   const deleteBlock=!publicAt?'Не удалось определить текущую публикацию.':revision?.created_at===publicAt?'Нельзя удалить текущую версию.':copy?'Сначала завершите редактирование копии.':'';
   $('deleteRevision').disabled=busy||!editing||!revision||Boolean(deleteBlock);
   $('deleteRevision').title=deleteBlock;$('deleteHint').textContent=revision?deleteBlock:'';
+  const factoryBlock=factoryResetBlock();
+  $('resetFactory').disabled=busy||!editing||!shared||Boolean(factoryBlock);
+  $('resetFactory').title=factoryBlock;$('resetFactoryHint').textContent=factoryBlock;
   $('publicationName').disabled=busy;$('revisionName').disabled=busy;
   $('saveNickname').disabled=busy||!editing;$('editorNickname').disabled=busy||!editing;
 
@@ -198,6 +207,10 @@ function buildCopyUI(){
   remove.id='deleteRevision';remove.type='button';remove.textContent='Удалить';remove.setAttribute('aria-describedby','deleteHint');remove.disabled=true;
   hint.id='deleteHint';hint.setAttribute('aria-live','polite');
   button.after(remove);remove.closest('.editor-buttons').after(hint);
+  const reset=document.createElement('button'), resetHint=document.createElement('p');
+  reset.id='resetFactory';reset.type='button';reset.textContent='Вернуть исходную расстановку';reset.setAttribute('aria-describedby','resetFactoryHint');reset.disabled=true;
+  resetHint.id='resetFactoryHint';resetHint.setAttribute('aria-live','polite');
+  remove.after(reset);hint.after(resetHint);
   const panel=document.createElement('section');
   panel.id='copyMode';panel.hidden=true;panel.setAttribute('aria-labelledby','copyTitle');
   panel.innerHTML='<h3 id="copyTitle">Редактирование копии</h3><p id="copySource"></p><p>Исходная версия и обычный черновик не изменятся.</p><label>Название новой версии<input id="copyPublicationName" maxlength="80"></label><div class="editor-buttons"><button id="publishVersionCopy" class="primary" type="button">Опубликовать изменения</button><button id="cancelVersionCopy" type="button">Вернуться к черновику</button></div>';
@@ -404,6 +417,33 @@ async function start(){
       revisions=revisions.filter(item=>String(item.id)!==String(r.id));
       for(const option of $('historyList').options)if(option.value===String(r.id)){option.remove();break;}
       showRevision();await updateHistory(true);say('Версия удалена из истории. Действующий тур не изменился.');
+    });
+  };
+  $('resetFactory').onclick=()=>{
+    if(busy||!editing||!shared||factoryResetBlock())return;
+    if(!window.confirm('Опубликовать «Исходную расстановку» для всех посетителей прямо сейчас? Она станет новой текущей версией. Предыдущие версии и обычный черновик останутся без изменений.'))return;
+    action(async()=>{
+      const before=keyOf(layout), showPublished=savedKey===null&&!pending();
+      let result;
+      try{result=await store.resetFactory(publicAt);}
+      catch(e){
+        if(e?.conflict){
+          try{
+            const live=await store.loadPublished();
+            if(live?.updatedAt){publicAt=live.updatedAt;publicKey=keyOf(normalize(live.layout));}
+          }catch{}
+          await updateHistory(true);
+          say('Текущая публикация изменилась. Черновик и правки остались на плане. Проверьте историю перед повтором.');
+          return;
+        }
+        throw e;
+      }
+      if(!result?.layout||!result.updatedAt)throw Error('Не удалось подтвердить публикацию исходной расстановки. Проверьте историю.');
+      const live=normalize(result.layout), nextKey=keyOf(live);
+      publicKey=nextKey;publicAt=result.updatedAt;
+      if(showPublished&&keyOf(layout)===before)showLayout(live,selected);
+      await updateHistory(true);
+      say(result.revisionId==null?'Исходная расстановка уже опубликована.':'Исходная расстановка опубликована новой версией. Обычный черновик не изменился.');
     });
   };
   $('restoreRevision').onclick=()=>{
