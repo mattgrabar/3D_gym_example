@@ -20,6 +20,8 @@ export async function createScene(canvas,{onChange,onSelect,onModeChange,onPause
   const {scene,room,renderer}=hall;
   const eye=new T.PerspectiveCamera(67,1,.032,115);
   const plan=new T.OrthographicCamera(-1,1,1,-1,.1,65);
+  eye.layers.enable(1);
+  plan.layers.enable(1);
   const outline=new T.Box3Helper(new T.Box3(),0xff9967);
   outline.material.depthTest=false;outline.material.transparent=true;outline.visible=false;
   outline.renderOrder=10;scene.add(outline);
@@ -27,6 +29,7 @@ export async function createScene(canvas,{onChange,onSelect,onModeChange,onPause
   let yaw=0,pitch=0,axisX=0,axisZ=0,gain=1,dirty=true,raf;
   const clamp=T.MathUtils.clamp;
   const keys=new Set(),ray=new T.Raycaster(),ndc=new T.Vector2(),point=new T.Vector3();
+  ray.layers.enable(1);
   const floor=new T.Plane(new T.Vector3(0,1,0),0);
   const events=new AbortController();
   function listen(el,name,fn){el.addEventListener(name,fn,{signal:events.signal});}
@@ -73,10 +76,10 @@ export async function createScene(canvas,{onChange,onSelect,onModeChange,onPause
   }
   function setLayout(layout){
     for(const [id,o] of room)place(id,layout[id]||o.item);
-    if(![...room.keys()].every(id=>fits(room,id,layout[id]||room.get(id).item))){
-      for(const [id,o] of room)place(id,o.item);
-      throw new Error('В сохранённой расстановке обнаружены пересечения.');
-    }
+    const valid=[...room.keys()].every(id=>fits(room,id,layout[id]||room.get(id).item));
+    if(!valid)for(const [id,o] of room)place(id,o.item);
+    if(mode==='tour')hall.inside(true);
+    if(!valid)throw new Error('В сохранённой расстановке обнаружены пересечения.');
   }
   function update(id,pose){
     if(!edit||!room.has(id)||!fits(room,id,pose))return false;

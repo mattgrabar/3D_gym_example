@@ -1,37 +1,68 @@
 import * as T from './vendor/three.module.min.js';
 import { Reflector } from './vendor/Reflector.js';
-import { RoomEnvironment } from './vendor/RoomEnvironment.js';
+import { lightHall, finishMaterial, contactShadow } from './lighting.js';
 import { GLTFLoader } from './vendor/GLTFLoader.js';
 import { MeshoptDecoder } from './vendor/meshopt_decoder.module.js';
 import { footprint } from './layout.js';
 
 const mobile = navigator.maxTouchPoints>0 || matchMedia('(pointer:coarse)').matches;
 
-function contactTexture(){
-  const side=96, pixels=new Uint8Array(side*side*4);
-  for(let i=0;i<side*side;i++){
-    const u=Math.abs((i%side+.5)/side*2-1),v=Math.abs((Math.floor(i/side)+.5)/side*2-1);
-    pixels[i*4+3]=Math.round(142*Math.pow(Math.max(0,1-u**3-v**3),2));
+// В режиме прогулки повторяющиеся части рисуются вместе. В редакторе
+// активны исходные объекты, поэтому выбор и перемещение работают по ID.
+function batchCopies(scene,room){
+  const copies=new Map();
+  for(const {group} of room.values()){
+    for(const mesh of group.children){
+      if(!mesh.isMesh||mesh.isInstancedMesh||mesh.material.transparent)continue;
+      const key=mesh.geometry.uuid+mesh.material.uuid;
+      if(!copies.has(key))copies.set(key,[]);
+      copies.get(key).push(mesh);
+    }
   }
-  const map=new T.DataTexture(pixels,side,side);
-  map.magFilter=map.minFilter=T.LinearFilter;
-  map.needsUpdate=true;
-  return map;
+  const batches=[];
+  for(const items of copies.values()){
+    if(items.length<2)continue;
+    const source=items[0];
+    const batch=new T.InstancedMesh(source.geometry,source.material,items.length);
+    batch.castShadow=batch.receiveShadow=true;
+    batch.layers.mask=source.layers.mask;
+    scene.add(batch);
+    batches.push({batch,items});
+  }
+  return enabled=>{
+    if(enabled)scene.updateMatrixWorld(true);
+    for(const {batch,items} of batches){
+      batch.visible=enabled;
+      items.forEach((o,i)=>{
+        o.visible=!enabled;
+        if(enabled)batch.setMatrixAt(i,o.matrixWorld);
+      });
+      if(enabled){
+        batch.instanceMatrix.needsUpdate=true;
+        batch.computeBoundingSphere();
+      }
+    }
+  };
 }
 
 function reflections(scene, renderer){
   const mirrors=[];
   if(!renderer.extensions.has('EXT_color_buffer_float') && !renderer.extensions.has('EXT_color_buffer_half_float'))return;
-  const res=mobile?320:640;
+  const res=mobile?288:560;
   for(const [w,x,z,angle] of [[10.7,0,-9.821,0],[18.55,5.841,0,-Math.PI/2]]){
     const mirror=new Reflector(new T.PlaneGeometry(w,2.62),{
-      textureWidth:res,textureHeight:res*.625,multisample:0,color:0x888888,clipBias:.001
+      textureWidth:res,textureHeight:res*.625,multisample:0,color:0xb3b6b9,clipBias:.001
     });
     mirror.position.set(x,1.86,z);mirror.rotation.y=angle;
     const project=mirror.onBeforeRender;
+    mirror.updateMatrixWorld();
+    const bounds=new T.Box3().setFromObject(mirror);
+    const frustum=new T.Frustum(),vp=new T.Matrix4();
     // Отражаем зал один раз, исключая вложенный проход между двумя зеркалами.
     mirror.onBeforeRender=function(r,world,camera,...args){
       if(!camera.isPerspectiveCamera)return;
+      vp.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
+      if(!frustum.setFromProjectionMatrix(vp).intersectsBox(bounds))return;
       const hidden=mirrors.filter(m=>m!==mirror&&m.visible);
       for(const m of hidden)m.visible=false;
       try{project.call(this,r,world,camera,...args);}
@@ -46,46 +77,50 @@ export async function loadHall(canvas,equipment,modelBytes){
   const scene=new T.Scene();
   scene.background=new T.Color('#241e1e');
   const renderer=new T.WebGLRenderer({canvas,antialias:!mobile,powerPreference:'high-performance'});
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio,mobile?1.25:1.55));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio,mobile?1.15:1.55));
   renderer.toneMapping=T.ACESFilmicToneMapping;
-  renderer.toneMappingExposure=1.18;
+  renderer.toneMappingExposure=1.11;
   renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFSoftShadowMap;
   renderer.shadowMap.autoUpdate=false;
   const loader=new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   const model=await loader.parseAsync(modelBytes,new URL('./assets/',import.meta.url).href);
-  const pmrem=new T.PMREMGenerator(renderer), env=new RoomEnvironment();
-  const light=pmrem.fromScene(env,.04);scene.environment=light.texture;scene.environmentIntensity=.57;
-  env.dispose();pmrem.dispose();
-  const sky=new T.HemisphereLight('#e4eeff','#968372',1.45);
-  const sun=new T.DirectionalLight('#e8f3ff',2.03);
-  sun.position.set(-7,12,2);sun.castShadow=true;
-  Object.assign(sun.shadow.camera,{left:-12,right:12,top:12,bottom:-12,near:.25,far:31});
-  sun.shadow.mapSize.setScalar(mobile?1024:2048);
-  sun.shadow.bias=-.0002;sun.shadow.normalBias=.012;
-  const fill=new T.DirectionalLight('#ffe3c5',1.28);fill.position.set(6,9,-4);
-  scene.add(sky,sun,fill,model.scene);
+  const light=lightHall(scene,renderer,mobile);
+  scene.add(model.scene);
   const room=new Map();
-  const contact=new T.MeshBasicMaterial({map:contactTexture(),transparent:true,depthWrite:false});
+  const shadows=new Map();
   for(const item of equipment){
     const group=model.scene.children.find(g=>g.userData.equipmentId===item.id);
     if(!group)throw new Error('В модели отсутствует группа '+item.id);
     const box=footprint(item,item),local=footprint(item,{x:0,z:0,rotation:0});
     room.set(item.id,{item,group,box});
     group.traverse(o=>{if(o.isMesh)o.castShadow=true;});
-    const shadow=new T.Mesh(new T.PlaneGeometry(local.w*2.9,local.d*2.9),contact);
-    shadow.rotation.x=-Math.PI/2;shadow.position.set(local.x,.003,local.z);group.add(shadow);
+    const key=JSON.stringify([local,group.userData.pads]);
+    if(!shadows.has(key))shadows.set(key,contactShadow(group,local));
+    const shadow=shadows.get(key).clone();
+    shadow.raycast=()=>{};
+    group.add(shadow);
   }
+  const materials=new Set();
+  const anisotropy=renderer.capabilities.getMaxAnisotropy();
   model.scene.traverse(o=>{
-    if(!o.isMesh||o.material===contact)return;
+    if(!o.isMesh||o.material.isMeshBasicMaterial)return;
     const m=o.material;
     o.receiveShadow=!m.transparent;
-    if(m.map)m.map.anisotropy=Math.min(mobile?2:6,renderer.capabilities.getMaxAnisotropy());
-    if(m.name.startsWith('Exterior garden'))m.toneMapped=false;
+    if(!materials.has(m)){
+      finishMaterial(m,mobile,anisotropy,light.texture);
+      materials.add(m);
+    }
     if(m.name.startsWith('Silvered mirror'))o.userData.mirrorBacking=true;
+    // Мелкая фурнитура остаётся на основной камере. У отражения отдельный слой.
+    if(/^(Blackened|Dark recessed|Metallic details|Vinyl edge|Charcoal satin|Маркировка|Printed stack|Neutral instructional|Console blue)/.test(m.name)){
+      o.layers.set(1);
+    }
   });
+  const arrange=batchCopies(scene,room);
   const roof=model.scene.getObjectByName('Ceiling'),garden=model.scene.getObjectByName('Garden');
   const mirrors=reflections(scene,renderer)||[];
   function inside(tour){
+    arrange(tour);
     garden.visible=roof.visible=tour;
     for(const mirror of mirrors)mirror.visible=tour;
     model.scene.traverse(o=>{if(o.userData.mirrorBacking)o.visible=!tour||mirrors.length===0;});
@@ -94,7 +129,14 @@ export async function loadHall(canvas,equipment,modelBytes){
   renderer.shadowMap.needsUpdate=true;
   return {renderer,scene,room,inside,dispose(){
     for(const m of mirrors)m.dispose();
-    scene.traverse(o=>{o.geometry?.dispose();o.material?.dispose();});
+    const maps=new Set();
+    scene.traverse(o=>{
+      if(o.isInstancedMesh)o.dispose();
+      o.shadow?.dispose();
+      if(o.material)for(const value of Object.values(o.material))if(value?.isTexture&&value!==light.texture)maps.add(value);
+      o.geometry?.dispose();o.material?.dispose();
+    });
+    for(const map of maps)map.dispose();
     light.dispose();renderer.dispose();
   }};
 }

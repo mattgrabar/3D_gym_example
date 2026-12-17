@@ -17,6 +17,11 @@ assert.equal(groups.length,equipment.length);
 for(const item of equipment){
   const n=groups.find(n=>n.extras.equipmentId===item.id);
   assert(n?.children.length,item.id);
+  assert(n.extras.pads?.length,item.id);
+  for(const pad of n.extras.pads){
+    assert.equal(pad.length,4);
+    assert(pad.every(Number.isFinite)&&pad[2]>0&&pad[3]>0,item.id);
+  }
   const [x,h,z]=n.translation;
   assert.equal(h,0);
   assert(Math.abs(x-item.web.x)<1e-6&&Math.abs(z-item.web.z)<1e-6);
@@ -25,7 +30,13 @@ for(const item of equipment){
 const readView=v=>bin.subarray(v.byteOffset,v.byteOffset+v.byteLength);
 for(const image of doc.images){
   const bytes=readView(doc.bufferViews[image.bufferView]);
-  assert.equal(bytes.readUInt16BE(),image.mimeType==='image/jpeg'?0xffd8:0x8950);
+  if(image.mimeType==='image/webp'){
+    assert.equal(bytes.toString('ascii',0,4),'RIFF');
+    assert.equal(bytes.toString('ascii',8,12),'WEBP');
+  }else{
+    assert(['image/jpeg','image/png'].includes(image.mimeType));
+    assert.equal(bytes.readUInt16BE(),image.mimeType==='image/jpeg'?0xffd8:0x8950);
+  }
 }
 await MeshoptDecoder.ready;
 let compressed=0;
@@ -45,11 +56,17 @@ for(const n of doc.nodes){
   const attr=n.extensions?.EXT_mesh_gpu_instancing?.attributes;
   const count=attr?doc.accessors[attr.TRANSLATION].count:1;
   for(const p of doc.meshes[n.mesh].primitives){
-    if(doc.materials[p.material].normalTexture)assert(p.attributes.TANGENT!==undefined);
+    if(doc.materials[p.material].normalTexture){
+      const tangent=doc.accessors[p.attributes.TANGENT];
+      assert.equal(tangent.type,'VEC4');
+      assert.equal(tangent.count,doc.accessors[p.attributes.POSITION].count);
+      assert.equal(tangent.componentType,5122);
+      assert.equal(tangent.normalized,true);
+    }
     triangles+=doc.accessors[p.indices].count*count/3;
   }
 }
-assert.equal(triangles,351620);
+assert.equal(triangles,316544);
 assert.equal(doc.images.length,38);
 assert.equal(doc.materials.length,34);
 console.log('Групп',groups.length,'• треугольников',triangles,'• изображений',doc.images.length,'• декодировано блоков',compressed);
