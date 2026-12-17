@@ -117,7 +117,7 @@ function buildEditorExtras(){
   form.before(details);details.append(summary);
   if(explanation&&explanation!==details&&explanation!==form)details.append(explanation);
   details.append(form);
-  document.querySelector('.workbench').after(extras);extras.append(nickname,history);
+  document.querySelector('.workbench').after(extras);extras.append(history,nickname);
 }
 function setNicknameDisclosure(nickname){
   $('nicknameDetails').open=!nickname;
