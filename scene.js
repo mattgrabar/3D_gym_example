@@ -97,17 +97,40 @@ export async function createScene(canvas,{onChange,onSelect,onModeChange,onPause
     if(!canvas.requestPointerLock||document.pointerLockElement)return;
     try{canvas.requestPointerLock()?.catch(()=>{});}catch{}
   }
+  function pickEquipment(){
+    const groups=[];
+    for(const {group} of room.values()){
+      group.updateWorldMatrix(true,true);
+      groups.push(group);
+    }
+    for(const hit of ray.intersectObjects(groups,true)){
+      let obj=hit.object;
+      while(obj&&!room.has(obj.userData.equipmentId))obj=obj.parent;
+      if(obj)return obj.userData.equipmentId;
+    }
+    // Рама или полая модель может не иметь меша над точкой внутри основания.
+    let nearest=null,best=Infinity;
+    for(const [id,{box:b}] of room){
+      const dx=point.x-b.x,dz=point.z-b.z;
+      const u=b.c*dx-b.s*dz,v=b.s*dx+b.c*dz;
+      if(Math.abs(u)>b.w||Math.abs(v)>b.d)continue;
+      const distance=dx*dx+dz*dz;
+      if(distance<best){nearest=id;best=distance;}
+    }
+    return nearest;
+  }
   function down(e){
     if(paused||e.button!==0||gesture)return;
     if(mode==='tour'&&e.pointerType==='mouse'){lock();return;}
     gesture={id:e.pointerId,x:e.clientX,y:e.clientY,lastX:e.clientX,lastY:e.clientY};
     canvas.setPointerCapture(e.pointerId);
     if(mode==='overview'&&edit&&aim(e)){
-      let obj=ray.intersectObjects([...room.values()].map(o=>o.group),true)[0]?.object;
-      while(obj&&!obj.userData.equipmentId)obj=obj.parent;
-      if(!obj)return;
-      const id=select(obj.userData.equipmentId);onSelect(id);
-      gesture.offset=[obj.position.x-point.x,obj.position.z-point.z];
+      const id=pickEquipment();
+      if(id===null)return;
+      const {position}=room.get(id).group;
+      gesture.itemId=id;
+      gesture.offset=[position.x-point.x,position.z-point.z];
+      select(id);onSelect(id);
     }
   }
   function turn(dx,dy,scale){
@@ -131,11 +154,12 @@ export async function createScene(canvas,{onChange,onSelect,onModeChange,onPause
     if(!gesture||gesture.id!==e.pointerId)return;
     const g=gesture,dx=e.clientX-g.lastX,dy=e.clientY-g.lastY;
     g.lastX=e.clientX;g.lastY=e.clientY;
-    if(Math.hypot(e.clientX-g.x,e.clientY-g.y)>5)g.drag=true;
+    const threshold=edit&&mode==='overview'?(e.pointerType==='touch'?6:3):5;
+    if(Math.hypot(e.clientX-g.x,e.clientY-g.y)>=threshold)g.drag=true;
     if(mode==='tour')turn(dx,dy,.0055);
-    else if(edit&&g.drag&&g.offset&&selected&&aim(e)){
+    else if(edit&&g.drag&&g.offset&&room.has(g.itemId)&&aim(e)){
       const x=Math.round((point.x+g.offset[0])*100)/100,z=Math.round((point.z+g.offset[1])*100)/100;
-      update(selected,{x,z,rotation:room.get(selected).group.rotation.y});
+      update(g.itemId,{x,z,rotation:room.get(g.itemId).group.rotation.y});
     }
   }
   function up(e){
