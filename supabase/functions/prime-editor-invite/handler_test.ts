@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {inviteHandler} from './handler.ts';
 const O='https://mattgrabar.github.io', I='83b32c34-429a-4984-8a02-606ef7d23005', U='c7fc5916-b81e-4e16-a4cf-8294e51ff73e';
-const OP='ac69f847-b8ad-426d-abef-d6afcf15ab31', T='ab'.repeat(32), P='LocalOnlyPass!1';
-const X='2026-12-18T10:00:00Z', E='prime-editor-'+I+'@prime-gym.invalid', N='test_editor';
+const OP='ac69f847-b8ad-426d-abef-d6afcf15ab31', T='ab'.repeat(32), P='abcdefgh';
+const X='2026-12-18T10:00:00Z', E='prime-editor-'+I+'@prime-gym.invalid', N='tester';
 const USER={id:U,email:E,app_metadata:{prime_invite_id:I,prime_username:N,prime_flow:'owner_selected'}};
 const prod={mode:'production',publicOptIn:'enable-public-invites',ratePolicy:'global-handle-v1'};
 const smokeKey=Array.from(crypto.getRandomValues(new Uint8Array(32)),n=>n.toString(16).padStart(2,'0')).join('');
@@ -79,7 +79,7 @@ test('wrong origin/non-owner or malformed credential shape never creates Auth us
  const bad=setup({prime_owner_prepare_signup:[403,null]});
  assert.equal((await bad.send(create,'https://unknown.invalid')).status,403);assert.equal(bad.calls.length,0);
  assert.equal((await bad.send(create)).status,403);assert(!bad.calls.some(x=>x.action==='users'));
- for(const fields of [{operationId:undefined},{password:'onlyletterslong'},{username:'a'.repeat(32)}]){
+ for(const fields of [{operationId:undefined},{password:'abcdefg'},{username:'a'.repeat(32)}]){
   const h=setup();assert.equal((await h.send({...create,...fields})).status,400);
   assert(!h.calls.some(x=>x.action==='prime_owner_prepare_signup'||x.action==='users'));
  }
@@ -226,5 +226,48 @@ test('actual hosted settings shape is accepted with legacy field absent or expli
   const result=await h.send({action:'list'});
   assert.equal(result.status,200);
   assert(h.calls.some(x=>x.action==='prime_owner_list_signups'));
+ }
+});
+
+test('new owner login accepts only ASCII letters 3–20 and canonicalizes case without changing the owner operation',async()=>{
+ const upper=setup(), lower=setup();
+ const a=await (await upper.send({...create,username:'TeStEr'})).json();
+ const b=await (await lower.send(create)).json();
+ assert.equal(a.token,b.token);
+ assert.equal(upper.calls.find(x=>x.action==='prime_owner_prepare_signup')?.body.p_username,N);
+ for(const username of ['ab','a'.repeat(21),'a1b','a_b','tést','тест']){
+  const h=setup();assert.equal((await h.send({...create,username})).status,400);
+  assert(!h.calls.some(x=>x.action==='prime_owner_prepare_signup'||x.action==='users'));
+ }
+});
+test('new owner password counts Unicode codepoints, no composition, respects native byte limit',async()=>{
+ for(const password of ['abcdefgh','11111111','😀'.repeat(8),'😀'.repeat(18)]){
+  const h=setup();assert.equal((await h.send({...create,password})).status,200);
+  assert.equal(h.calls.find(x=>x.action==='users')?.body.password,password);
+ }
+ for(const password of ['😀'.repeat(7),'😀'.repeat(19),'']){
+  const h=setup();assert.equal((await h.send({...create,password})).status,400);
+  assert(!h.calls.some(x=>x.action==='users'));
+ }
+});
+test('existing sign-in and activation accept unchanged opaque legacy passwords and usernames',async()=>{
+ const username='legacy_user_42', password='Legacy!Pass2026';
+ const signer=setup();assert.equal((await signer.send({...signin,username:'LEGACY_USER_42',password})).status,200);
+ assert.equal(signer.calls.find(x=>x.action==='prime_username_lookup')?.body.p_username,username);
+ const oldUser={...USER,app_metadata:{...USER.app_metadata,prime_username:username}};
+ for(const opaque of [password,'tiny','abcdefgh']){
+  const h=setup({token:[200,{user:oldUser,access_token:'never expose',refresh_token:'never expose'}]});
+  assert.deepEqual(await(await h.send({...redeem,password:opaque})).json(),{ok:true,expiresAt:X});
+  assert.equal(h.calls.find(x=>x.action==='token')?.body.password,opaque);
+ }
+});
+test('native weak-password refusal returns safe wording and never substitutes credentials',async()=>{
+ for(const error of [{code:'weak_password',message:P},{error_code:'weak_password',msg:P}]){
+  const h=setup({users:[422,error]});
+  const response=await h.send(create);
+  assert.equal(response.status,400);
+  assert.deepEqual(await response.json(),{error:'Настройки проекта не приняли пароль.'});
+  assert.equal(h.calls.filter(x=>x.action==='users').length,1);
+  assert(!h.calls.some(x=>x.action==='prime_owner_bind_signup'||x.action==='token'));
  }
 });

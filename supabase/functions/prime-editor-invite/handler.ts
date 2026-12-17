@@ -6,7 +6,10 @@ const obj=(x:unknown):Obj=>x&&typeof x==='object'&&!Array.isArray(x)?x as Obj:{}
 const row=(x:unknown)=>obj(Array.isArray(x)?x[0]:x);
 const str=(x:unknown)=>typeof x==='string'?x:'';
 const uid=(x:unknown)=>str(obj(x).id||obj(obj(x).user).id);
-const strongPassword=(value:string)=>Array.from(value).length>=12&&bytes(value).length<=72&&/\p{L}/u.test(value)&&/[^\p{L}\s]/u.test(value);
+const OWNER_NAME=/^[A-Za-z]{3,20}$/;
+const ownerPassword=(value:string)=>Array.from(value).length>=8&&bytes(value).length<=72;
+const inputPassword=(value:string)=>value.length>0&&bytes(value).length<=72;
+const asciiLower=(value:string)=>value.replace(/[A-Z]/g,c=>c.toLowerCase());
 const alias=(invite:string)=>'prime-editor-'+invite+'@prime-gym.invalid';
 function matchesProvisioned(value:unknown,id:string,invite:string,username?:string){
   const outer=obj(value);
@@ -122,9 +125,10 @@ export function inviteHandler(cfg:Config, deps:{fetch?:typeof fetch; random?:Cry
         }
         const ttl=p.ttlSeconds??86400;
         if(typeof ttl!=='number'||!Number.isInteger(ttl)||ttl<300||ttl>86400)return fail(400,'Неверный срок приглашения.');
-        const username=str(p.username),password=str(p.password),operationId=str(p.operationId);
-        if(!UUID.test(operationId)||!NAME.test(username)||/^[a-f0-9]{32}$/.test(username)||!strongPassword(password))
-          return fail(400,'Проверьте логин и пароль. Пароль: от 12 символов, до 72 байт, с буквами и цифрой или специальным знаком.');
+        const rawUsername=str(p.username),password=str(p.password),operationId=str(p.operationId);
+        if(!UUID.test(operationId)||!OWNER_NAME.test(rawUsername)||!ownerPassword(password))
+          return fail(400,'Логин: от 3 до 20 латинских букв. Пароль: от 8 символов, не больше 72 байт.');
+        const username=asciiLower(rawUsername);
         const token=await derive('prime-gym-owner-invite-v1',JSON.stringify([base,owner.toLowerCase(),operationId.toLowerCase(),username]));
         const seed={p_owner_id:owner,p_token_hash:await hash(token),p_operation_id:operationId,p_username:username,p_ttl_seconds:ttl};
         const prepared=await rpc('prime_owner_prepare_signup',seed);
@@ -140,6 +144,9 @@ export function inviteHandler(cfg:Config, deps:{fetch?:typeof fetch; random?:Cry
             id=uid(created.value);
             if(!UUID.test(id)||!matchesProvisioned(created.value,id,invite,username))return fail(503,unavailable);
           }else{
+            const authError=obj(created.value);
+            if(created.status>=400&&created.status<500&&(authError.code==='weak_password'||authError.error_code==='weak_password'))
+              return fail(400,'Настройки проекта не приняли пароль.');
             // A concurrent retry or ambiguous Auth response may have created exactly this managed user.
             // Re-read the reservation; never overwrite or delete any Auth identity.
             const recovered=await rpc('prime_owner_prepare_signup',seed);
@@ -162,9 +169,9 @@ export function inviteHandler(cfg:Config, deps:{fetch?:typeof fetch; random?:Cry
       if(cfg.mode==='smoke'&&(origin||!matchSmoke(req.headers.get('x-prime-smoke-key')||'',cfg.smokeKey||'')))return fail(503,unavailable);
       // Untrusted network headers deliberately never enter rate-limit decisions.
       if(!await rate(a+':global',a==='redeem'?12:40))return limited();
-      const username=str(p.username),password=str(p.password);
+      const username=asciiLower(str(p.username)),password=str(p.password);
       if(a==='sign-in'){
-        if(!NAME.test(username)||!password||bytes(password).length>72)return fail(401,badLogin);
+        if(!NAME.test(username)||!inputPassword(password))return fail(401,badLogin);
         if(!await rate(a+':name:'+username,8))return limited();
         if(cfg.mode==='smoke')return fail(401,badLogin);
         const found=await rpc('prime_username_lookup',{p_username:username});
@@ -177,7 +184,7 @@ export function inviteHandler(cfg:Config, deps:{fetch?:typeof fetch; random?:Cry
         return ok({access_token:session.access_token,refresh_token:session.refresh_token});
       }
       const token=str(p.token);
-      if(!TOKEN.test(token)||!strongPassword(password)||Object.hasOwn(p,'username'))
+      if(!TOKEN.test(token)||!inputPassword(password)||Object.hasOwn(p,'username'))
         return fail(400,'Проверьте приглашение и пароль, который вы получили от владельца.');
       if(!await rate(a+':token:'+token,5))return limited();
       if(cfg.mode==='smoke')return fail(409,badInvite);
