@@ -17,7 +17,14 @@
 })();
 </script>
 <link rel="stylesheet" href="../style.css">
-</head><body>
+<style>
+body.recovery-page { display: flex; flex-direction: column; min-height: 100vh; min-height: 100svh; background-repeat: no-repeat; text-align: center; }
+.recovery-page main { width: 100%; margin: auto; padding: clamp(20px, 5vh, 48px) clamp(16px, 5vw, 36px); }
+.recovery-page form { max-width: 28rem; margin-inline: auto; }
+.recovery-page input { min-height: 44px; font-size: 16px; text-align: center; }
+.recovery-page button { min-height: 44px; }
+</style>
+</head><body class="recovery-page">
 <main style="max-width:38rem">
 <div class="overline">PRIME GYM · РЕДАКТОР</div>
 <h1 style="font-size:clamp(2rem,7vw,3rem)">Восстановление пароля<span>.</span></h1>
