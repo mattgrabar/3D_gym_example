@@ -172,7 +172,7 @@ async function start(){
   $('editorPanel').hidden = !admin;
   (admin ? $('adminLink') : document.querySelector('nav a')).setAttribute('aria-current','page');
   if (admin) {
-    document.title = store.mode==='local'?'Редактор плана · Демо':'Редактор плана · Prime Gym';
+    document.title = 'Редактор плана';
     $('headline').innerHTML = 'Редактор плана<span>.</span>';
     $('subtitle').textContent = 'Расставьте объекты на плане. Нажмите «Опубликовать изменения», чтобы обновить тур.';
     $('storageNote').textContent = store.mode==='local'?'Локальный деморежим: изменения видны только в этом браузере.':'Публикация обновляет расстановку для всех посетителей.';
