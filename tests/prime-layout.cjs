@@ -1,0 +1,48 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const { PGlite } = require('@electric-sql/pglite');
+const editor = '11111111-1111-4111-8111-111111111111';
+const outsider = '22222222-2222-4222-8222-222222222222';
+const p = path => new URL('../'+path, require('node:url').pathToFileURL(__filename));
+(async()=>{
+ const db=new PGlite();
+ try{
+  await db.exec(`create role anon; create role authenticated; create schema auth;
+    create table auth.users(id uuid primary key);
+    create function auth.uid() returns uuid language sql as $$ select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid; $$;
+    grant usage on schema auth to anon, authenticated;`);
+  await db.exec(fs.readFileSync(p('prime-supabase.sql'),'utf8'));
+  await db.query('insert into auth.users values ($1),($2)',[editor,outsider]);
+  await db.query('insert into public.prime_gym_editors values ($1)',[editor]);
+  const equipment=JSON.parse(fs.readFileSync(p('assets/equipment.json'),'utf8'));
+  const items=Array.isArray(equipment)?equipment:equipment.equipment;
+  const full=Object.fromEntries(items.map(item=>[item.id,{x:0,z:0,rotation:0}]));
+  assert.equal(Object.keys(full).length,17);
+  const rows=async(sql,params)=> (await db.query(sql,params)).rows;
+  const status=async()=>await rows('select stage, layout from public.prime_gym_layouts order by stage');
+  const draftSql="update public.prime_gym_layouts set layout=$1 where stage='draft' returning updated_at";
+  await db.exec('set role anon');
+  assert.deepEqual(await status(),[{stage:'published',layout:null}]);
+  await assert.rejects(rows(draftSql,[full]));
+  await assert.rejects(rows('select * from public.prime_gym_publish()'));
+  await db.exec(`reset role; set role authenticated; set "request.jwt.claim.sub" = '${outsider}';`);
+  assert.deepEqual(await status(),[{stage:'published',layout:null}]);
+  assert.equal((await rows(draftSql,[full])).length,0);
+  assert.equal((await rows('select * from public.prime_gym_publish()')).length,0);
+  await db.exec(`set "request.jwt.claim.sub" = '${editor}';`);
+  assert.deepEqual((await status()).map(x=>x.stage),['draft','published']);
+  const before=(await rows("select updated_at from public.prime_gym_layouts where stage='draft'"))[0].updated_at;
+  await assert.rejects(rows(draftSql,[{'unknown asset':{x:0,z:0,rotation:0}}]));
+  const saved=await rows(draftSql,[full]);
+  assert.equal(saved.length,1);
+  assert.ok(+new Date(saved[0].updated_at)>=+new Date(before));
+  assert.equal((await rows("update public.prime_gym_layouts set layout=$1 where stage='published' returning layout",[full])).length,0);
+  await db.exec('reset role; set role anon');
+  assert.deepEqual(await status(),[{stage:'published',layout:null}]);
+  await db.exec(`reset role; set role authenticated; set "request.jwt.claim.sub" = '${editor}';`);
+  assert.equal((await rows('select * from public.prime_gym_publish()')).length,1);
+  await db.exec('reset role; set role anon');
+  assert.deepEqual(await status(),[{stage:'published',layout:full}]);
+  console.log('PASS: guest only published; outsider denied; editor draft + atomic publish; same public record after refresh.');
+ }finally{await db.close();}
+})().catch(error=>{console.error(error);process.exitCode=1;});

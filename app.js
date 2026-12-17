@@ -9,6 +9,7 @@ const say = message => $('status').textContent = message;
 function editorButtons(){
   $('saveDraft').disabled = busy || !editing || (!dirty && draft);
   $('publish').disabled = busy || !editing || !draft || dirty;
+  $('loginButton').disabled=busy;$('signOut').disabled=busy;
 }
 function showMode(mode) {
   currentMode = mode;
@@ -37,19 +38,24 @@ function change(id, transform) {
   say('Есть несохранённые изменения.');
   editorButtons();
 }
-async function refresh() {
-  const published = await store.loadPublished();
-  editing = admin;
-  const saved = editing ? await store.loadDraft() : null;
-  layout = {...structuredClone(defaults),...structuredClone(saved?.layout || published?.layout || {})};
-  dirty = false; draft = Boolean(saved);
-  scene.setLayout(layout); scene.setEditor?.(editing);
-  showMode(editing ? 'overview' : currentMode);
-  $('editorBody').hidden = !editing;
-  $('firstPerson').disabled = editing;
-  select(Object.keys(defaults)[0]);
-  if (editing) scene.select?.(selected);
-  editorButtons();
+async function refresh(){
+  let published=null,saved=null,editor=null,failure=null;
+  try{published=await store.loadPublished();}catch(e){failure=e;}
+  if(admin){
+    try{
+      editor=store.mode==='local'?{email:''}:await store.getEditor();
+      if(editor)saved=await store.loadDraft();
+    }catch(e){failure||=e;}
+  }
+  editing=Boolean(admin&&editor&&!failure);
+  const loaded=editing?(saved?.layout||published?.layout):published?.layout;
+  layout=Object.fromEntries(Object.entries(defaults).map(([id,pose])=>[id,Object.fromEntries(Object.entries(pose).map(([key,v])=>[key,Number.isFinite(loaded?.[id]?.[key])?loaded[id][key]:v]))]));
+  dirty=false;draft=Boolean(editing&&saved);scene.setLayout(layout);scene.setEditor?.(editing);showMode(editing?'overview':currentMode);
+  $('editorBody').hidden=!editing;$('loginForm').hidden=!admin||store.mode==='local'||!!editor;
+  $('signOut').hidden=!admin||store.mode==='local'||!editor;$('editorIdentity').textContent=editor?.email||'';$('firstPerson').disabled=editing;
+  select(Object.keys(defaults)[0]);if(editing)scene.select?.(selected);editorButtons();
+  $('layoutNotice').hidden=admin||!failure;
+  if(failure&&admin)throw failure;
 }
 async function action(work) {
   if (busy) return;
@@ -83,10 +89,10 @@ async function start(){
   $('editorPanel').hidden = !admin;
   (admin ? $('adminLink') : document.querySelector('nav a')).setAttribute('aria-current','page');
   if (admin) {
-    document.title = 'Редактор плана · Демо';
+    document.title = store.mode==='local'?'Редактор плана · Демо':'Редактор плана · Prime Gym';
     $('headline').innerHTML = 'Редактор плана<span>.</span>';
     $('subtitle').textContent = 'Расставьте объекты на плане. Сохраните черновик и опубликуйте его, чтобы увидеть изменения в туре.';
-    $('storageNote').textContent = 'Черновик и опубликованная версия доступны только в этом браузере.';
+    $('storageNote').textContent = store.mode==='local'?'Локальный деморежим: изменения видны только в этом браузере.':'Черновик доступен редакторам. Публикация обновляет расстановку для всех посетителей.';
   }
   const [{createScene,equipment,zones},modelBytes]=await Promise.all([import('./scene.js'),downloadModel()]);
   defaults = Object.fromEntries(equipment.map(({id,x,z,rotation=0}) => [id,{x,z,rotation}]));
@@ -176,6 +182,8 @@ async function start(){
     stick.addEventListener(name,e=>{if(finger===e.pointerId)resetStick();});
   }
   window.addEventListener('blur',resetStick);
+  $('loginForm').onsubmit=event=>{event.preventDefault();action(async()=>{say('Входим…');const pwd=$('editorPassword');try{await store.signIn($('editorEmail').value.trim(),pwd.value);}finally{pwd.value='';}await refresh();say(editing?'Вход выполнен.':'Нет доступа к редактору.');});};
+  $('signOut').onclick=()=>action(async()=>{if(dirty&&!window.confirm('Выйти без сохранения изменений?'))return;await store.signOut();await refresh();say('Вы вышли из редактора.');});
   $('saveDraft').onclick=()=>action(async()=>{
     const snapshot=structuredClone(layout);
     await store.saveDraft(snapshot); draft=true;
@@ -184,11 +192,10 @@ async function start(){
   });
   $('publish').onclick=()=>action(async()=>{
     await store.publishDraft();
-    say('Опубликовано в этом браузере. Откройте «3D-тур» для проверки.');
+    say(store.mode==='local'?'Опубликовано в этом браузере. Откройте «3D-тур» для проверки.':'Опубликовано. Посетители увидят новую расстановку при открытии или обновлении тура.');
   });
   try { await refresh(); }
   catch(e){
-    scene.setLayout(defaults);
     if(admin) say(e?.message||'Хранилище недоступно.');
     else $('sceneHint').textContent='Хранилище недоступно. Показана исходная планировка.';
   }
