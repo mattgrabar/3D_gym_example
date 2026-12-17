@@ -8,16 +8,30 @@ const fields = ['coordX','coordZ','rotation'].map($);
 const say = message => $('status').textContent = message;
 let publicKey, savedKey, publicAt, draftAt, revisions=[], retry = false;
 const shared = store.mode==='supabase';
+let copy=null;
+const copyDirty=()=>Boolean(copy&&(keyOf(layout)!==copy.initialKey||$('copyPublicationName').value!==copy.initialName));
+function protectCopy(event){event.preventDefault();event.returnValue='';}
+function copyUnloadGuard(){
+  window.removeEventListener('beforeunload',protectCopy);
+  if(copyDirty())window.addEventListener('beforeunload',protectCopy);
+}
 const keyOf = JSON.stringify;
 const pending = () => Boolean(layout && keyOf(layout)!==publicKey);
 const normalize = loaded => Object.fromEntries(Object.entries(defaults).map(([id,pose])=>[id,Object.fromEntries(Object.entries(pose).map(([key,v])=>[key,Number.isFinite(loaded?.[id]?.[key])?loaded[id][key]:v]))]));
 function editorButtons(){
-  $('publish').disabled = busy || !editing || (!pending() && !retry);
+  $('publish').disabled = busy || !editing || Boolean(copy) || (!pending() && !retry);
+  $('publish').hidden=Boolean(copy);
+  $('publicationLabel').hidden=!editing||!shared||Boolean(copy);
+  $('copyMode').hidden=!editing||!copy;
+  $('editVersionCopy').disabled=busy||!editing||Boolean(copy)||!selectedRevision();
+  $('publishVersionCopy').disabled=busy||!editing||!copy;
+  $('cancelVersionCopy').disabled=busy||!copy;
+  $('copyPublicationName').disabled=busy;
   $('loginButton').disabled=busy;$('signOut').disabled=busy;
   const revision=selectedRevision(), unsaved=pending()&&keyOf(layout)!==savedKey;
   $('historyList').disabled=busy||!editing||!revisions.length;
-  $('renameRevision').disabled=busy||!editing||!revision;
-  const restoreBlock=unsaved||retry?'Сначала завершите публикацию либо отмените правки или обновите страницу.':revision&&revision.created_at===publicAt?'Эта версия уже опубликована.':'';
+  $('renameRevision').disabled=busy||!editing||Boolean(copy)||!revision;
+  const restoreBlock=copy?'Сначала завершите редактирование копии.':unsaved||retry?'Сначала завершите публикацию либо отмените правки или обновите страницу.':revision&&revision.created_at===publicAt?'Эта версия уже опубликована.':'';
   $('restoreRevision').disabled=busy||!editing||!revision||Boolean(restoreBlock);
   $('restoreRevision').title=restoreBlock;$('restoreHint').textContent=restoreBlock;
   $('publicationName').disabled=busy;$('revisionName').disabled=busy;
@@ -41,7 +55,7 @@ async function refreshHistory(selectCurrent=false){
     const option=document.createElement('option');
     option.value=String(r.id);
     const author=typeof r.author_nickname==='string'&&r.author_nickname&&!r.author_nickname.includes('@')?' · '+r.author_nickname:'';
-    option.textContent=r.name+(r.created_at===publicAt?' · Текущая':'')+(stamp?' · '+stamp:'')+author;
+    option.textContent=r.name+(r.kind==='publish'&&r.source_id!=null?' · Копия':'')+(r.created_at===publicAt?' · Текущая':'')+(stamp?' · '+stamp:'')+author;
     return option;
   }));
   const current=revisions.find(r=>r.created_at===publicAt);
@@ -89,8 +103,8 @@ function select(id) {
 function change(id, transform) {
   if (!editing || !layout[id]) return;
   layout[id] = {...layout[id],...transform};
-  select(id);
-  say(pending()?'Есть неопубликованные изменения.':'Расстановка совпадает с опубликованной.');
+  select(id);copyUnloadGuard();
+  say(copy?(copyDirty()?'В копии есть изменения. Основной черновик не затронут.':'Копия совпадает с исходной версией.'):pending()?'Есть неопубликованные изменения.':'Расстановка совпадает с опубликованной.');
   editorButtons();
 }
 function buildEditorExtras(){
@@ -173,8 +187,28 @@ function downloadModel(){
   });
 }
 
+function buildCopyUI(){
+  const button=document.createElement('button');
+  button.id='editVersionCopy';button.type='button';button.textContent='Редактировать копию';
+  $('restoreRevision').after(button);
+  const panel=document.createElement('section');
+  panel.id='copyMode';panel.hidden=true;panel.setAttribute('aria-labelledby','copyTitle');
+  panel.innerHTML='<h3 id="copyTitle">Редактирование копии</h3><p id="copySource"></p><p>Исходная версия и обычный черновик не изменятся.</p><label>Название новой версии<input id="copyPublicationName" maxlength="80"></label><div class="editor-buttons"><button id="publishVersionCopy" class="primary" type="button">Опубликовать изменения</button><button id="cancelVersionCopy" type="button">Вернуться к черновику</button></div>';
+  $('publish').closest('.editor-buttons').after(panel);
+}
+function showLayout(value,id){
+  layout=value;scene.setLayout(layout);
+  select(id);scene.select?.(selected);editorButtons();
+}
+function leaveCopy(){
+  const source=copy;
+  if(!source)return;
+  copy=null;copyUnloadGuard();$('copyPublicationName').value='';$('copySource').textContent='';
+  showLayout(source.main,source.selected);
+}
 async function start(){
   buildEditorExtras();
+  buildCopyUI();
   $('tourPanel').hidden = admin;
   $('editorPanel').hidden = !admin;
   (admin ? $('adminLink') : document.querySelector('nav a')).setAttribute('aria-current','page');
@@ -273,7 +307,7 @@ async function start(){
   }
   window.addEventListener('blur',resetStick);
   $('loginForm').onsubmit=event=>{event.preventDefault();action(async()=>{say('Входим…');const pwd=$('editorPassword');try{await store.signIn($('editorEmail').value.trim(),pwd.value);}finally{pwd.value='';}await refresh();say(editing?'Вход выполнен.':'Нет доступа к редактору.');});};
-  $('signOut').onclick=()=>action(async()=>{if(pending()&&keyOf(layout)!==savedKey&&!window.confirm('Выйти без сохранения изменений?'))return;await store.signOut();await refresh();say('Вы вышли из редактора.');});
+  $('signOut').onclick=()=>action(async()=>{if(copyDirty()&&!window.confirm('Выйти и отбросить правки в копии?'))return;if((copy?keyOf(copy.main)!==publicKey&&keyOf(copy.main)!==savedKey:pending()&&keyOf(layout)!==savedKey)&&!window.confirm('Выйти без сохранения изменений?'))return;await store.signOut();leaveCopy();await refresh();say('Вы вышли из редактора.');});
   $('nicknameForm').onsubmit=event=>{
     event.preventDefault();
     if(!editing||!shared||busy)return;
@@ -288,17 +322,65 @@ async function start(){
       }catch(e){$('nicknameNotice').textContent=e.message;}
     });
   };
+  $('copyPublicationName').oninput=copyUnloadGuard;
+  $('editVersionCopy').onclick=()=>action(async()=>{
+    const chosen=selectedRevision();
+    if(!editing||!shared||copy||!chosen)return;
+    const source=await store.loadVersionCopy(chosen.id);
+    if(!source.layout||!source.published_at||String(source.id)!==String(chosen.id))throw Error('Не удалось открыть выбранную версию.');
+    const value=normalize(source.layout);
+    try{scene.setLayout(value);}
+    catch{
+      scene.setLayout(layout);scene.select?.(selected);
+      say('Не удалось открыть копию: расстановка старой версии несовместима с текущей моделью. Обычный черновик не изменился.');return;
+    }
+    const initialName=('Копия: '+source.name).slice(0,80);
+    copy={id:source.id,name:source.name,publicAt:source.published_at,initialKey:keyOf(value),initialName,main:layout,selected};
+    $('copySource').textContent='Исходная версия: '+source.name;
+    $('copyPublicationName').value=initialName;
+    layout=value;select(selected);scene.select?.(selected);editorButtons();say('Открыта копия. Правки обычного черновика не изменены. Вернуться к нему можно кнопкой ниже.');
+    $('copyTitle').scrollIntoView?.({block:'nearest'});
+  });
+  $('cancelVersionCopy').onclick=()=>{
+    if(!copy||busy||(copyDirty()&&!window.confirm('Отбросить изменения в копии и вернуться к черновику?')))return;
+    leaveCopy();say('Открыт обычный черновик.');$('editVersionCopy').focus();
+  };
+  $('publishVersionCopy').onclick=()=>action(async()=>{
+    if(!editing||!shared||!copy)return;
+    const name=$('copyPublicationName').value.trim();
+    if(!name){say('Укажите название новой версии.');return;}
+    const rebaseText=copy.changedPublic?'С момента открытия копии другой редактор обновил тур. Новая публикация заменит уже обновлённую расстановку. ':'';
+    if(!window.confirm(rebaseText+'Опубликовать копию как «'+name+'»? Посетители увидят новую расстановку. Исходная версия и черновик останутся без изменений.'))return;
+    const session=copy, snapshot=structuredClone(layout), key=keyOf(snapshot);
+    let result;
+    try{result=await store.publishVersionCopy(session.id,session.publicAt,name,snapshot);}
+    catch(e){
+      if(!e?.conflict){await updateHistory(true);say('Не удалось подтвердить публикацию копии. Копия осталась открыта. Проверьте историю перед повтором.');return;}
+      try{
+        const published=await store.loadPublished();
+        if(published?.updatedAt){publicAt=published.updatedAt;publicKey=keyOf(normalize(published.layout));session.publicAt=publicAt;session.changedPublic=true;await updateHistory(true);}
+      }catch{}
+      say('В туре уже опубликована другая версия. Копия осталась открыта. Проверьте её перед повторной публикацией.');return;
+    }
+    if(!result?.layout||!result.updatedAt)throw Error('Не удалось подтвердить публикацию копии. Проверьте историю перед повтором.');
+    publicAt=result.updatedAt;publicKey=keyOf(normalize(result.layout));session.publicAt=publicAt;
+    await updateHistory(true);
+    if(publicKey!==key||keyOf(layout)!==key){
+      say('Публикация подтверждена, но в копии есть другие правки. Они остались на плане.');return;
+    }
+    leaveCopy();say('Копия опубликована новой версией. Исходная версия и обычный черновик не изменились.');
+  });
   $('historyList').onchange=showRevision;
   $('renameRevision').onclick=()=>action(async()=>{
     const r=selectedRevision(), name=$('revisionName').value.trim();
-    if(!editing||!shared||!r||name===r.name)return;
+    if(!editing||!shared||copy||!r||name===r.name)return;
     try{await store.renameRevision(r.id,name,r.name);}
     catch(e){if(e.conflict)await updateHistory();throw e;}
     await updateHistory();say('Название версии обновлено.');
   });
   $('restoreRevision').onclick=()=>{
     const r=selectedRevision();
-    if(!editing||!shared||busy||!r||r.created_at===publicAt||(pending()&&keyOf(layout)!==savedKey)||retry)return;
+    if(!editing||!shared||busy||copy||!r||r.created_at===publicAt||(pending()&&keyOf(layout)!==savedKey)||retry)return;
     if(!window.confirm('Восстановить «'+r.name+'»? Это сразу опубликует выбранную расстановку для всех посетителей. Черновик останется без изменений.'))return;
     action(async()=>{
       const before=keyOf(layout), showRestored=savedKey===null&&!pending();
@@ -313,7 +395,7 @@ async function start(){
     });
   };
   $('publish').onclick=()=>action(async()=>{
-    if(!editing||(!pending()&&!retry))return;
+    if(!editing||copy||(!pending()&&!retry))return;
     const snapshot=structuredClone(layout), key=keyOf(snapshot), name=$('publicationName').value.trim();
     if(shared&&!name){say('Введите название публикации.');setTimeout(()=>$('publicationName').focus(),0);return;}
     const publish=async()=>{

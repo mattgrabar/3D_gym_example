@@ -102,3 +102,12 @@ export async function setNickname(nickname){
  if(error||typeof data!=='string')throw Error('Не удалось сохранить псевдоним. Проверьте его и повторите попытку.');
  return data;
 }
+
+export async function loadVersionCopy(id){
+ return rpcOne('prime_gym_load_revision',{p_id:id},'Не удалось открыть выбранную версию.');
+}
+export async function publishVersionCopy(id,publishedAt,name,layout){
+ return row(await rpcOne('prime_gym_publish_revision_copy',{
+  p_source_id:id,p_expected_published_at:publishedAt,p_name:revisionName(name),p_layout:layout,
+ },'Не удалось подтвердить публикацию копии. Если результат неизвестен, проверьте историю перед повтором.'));
+}

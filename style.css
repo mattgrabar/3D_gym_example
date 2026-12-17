@@ -49,3 +49,6 @@ footer a:hover{color:var(--fg)}
 .editor-extras p:empty{display:none}
 @media(max-width:750px){.editor-extras{grid-template-columns:1fr}}
 @media(max-width:750px) and (orientation:landscape){.editor-extras{margin-top:14px}}
+#copyMode{margin-block:12px;padding:12px;border:1px solid var(--line);border-radius:8px}
+#copyMode h3{margin:0 0 6px}
+#copySource{overflow-wrap:anywhere}
