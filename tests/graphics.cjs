@@ -52,6 +52,12 @@ async function check(browser,mobile,noHDR){
     api.setControls(0,0);frame(176);
     expect(eye.position.equals(stop),'Инерция после остановки');
     const architecture=world.getObjectByName('Architecture');
+    const materials=new Map();world.traverse(o=>{if(o.isMesh&&o.material)materials.set(o.material.name,o.material)});
+    const oak=materials.get('Warm white oak'),rubber=materials.get('Dense black rubber tile (micro-granules)'),ceiling=materials.get('Black painted industrial ceiling');
+    expect(oak?.customProgramCacheKey()==='room-wall-detail-v2','Отдельная штукатурка и дерево');
+    expect(rubber?.customProgramCacheKey()==='room-rubber-v2'&&ceiling?.customProgramCacheKey()==='room-ceiling-v2','Разные шейдеры резины и потолка');
+    expect(rubber.normalScale.length()<.75&&ceiling.normalScale.length()<.65,'Не чрезмерный микрорельеф');
+    expect(renderer.shadowMap.autoUpdate===false,'Тени не пересчитываются каждый кадр');
     const bar=architecture.children.find(o=>o.material?.name.startsWith('Machined chrome'));
     const pos=bar.geometry.getAttribute('position');
     let rightMin=Infinity,rightMax=-Infinity;

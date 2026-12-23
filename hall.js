@@ -376,7 +376,7 @@ export async function loadHall(canvas,equipment,modelBytes){
     renderer.setDrawingBufferSize(w,h,ratio);
   }
   renderer.toneMapping=T.ACESFilmicToneMapping;
-  renderer.toneMappingExposure=1.055;
+  renderer.toneMappingExposure=1.11;
   renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFSoftShadowMap;
   renderer.shadowMap.autoUpdate=false;
   const loader=new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
@@ -384,7 +384,7 @@ export async function loadHall(canvas,equipment,modelBytes){
   const light=lightHall(scene,renderer,mobile,hdr);
   const model=await modelReady;
   const architecture=model.scene.getObjectByName('Architecture');
-  const plasterMap=architecture.children.find(o=>o.material?.name.startsWith('Dark charcoal')).material.map;
+  const plaster=architecture.children.find(o=>o.material?.name.startsWith('Dark charcoal')).material;
   removeMirrorPanels(architecture);
   repairEntrance(architecture);
   repairGarden(model.scene.getObjectByName('Garden'));
@@ -410,7 +410,7 @@ export async function loadHall(canvas,equipment,modelBytes){
     const m=o.material;
     o.receiveShadow=!m.transparent;
     if(!materials.has(m)){
-      finishMaterial(m,mobile,anisotropy,scene.environment,plasterMap);
+      finishMaterial(m,mobile,anisotropy,scene.environment,plaster.map,plaster.normalMap);
       materials.add(m);
     }
   });

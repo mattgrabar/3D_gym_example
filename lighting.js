@@ -8,7 +8,7 @@ function roomMap(renderer){
   // Центр карты отражений на высоте 1,70 м. Вместо отдельных источников
   // на каждый светильник строим одну карту с рассеянием по шероховатости.
   const studio=new T.Scene();
-  studio.background=new T.Color(.05,.054,.06);
+  studio.background=new T.Color(.105,.108,.113);
   const panel=new T.BoxGeometry();
   function source(x,y,z,w,h,d,r,g,b){
     const material=new T.MeshBasicMaterial({color:new T.Color(r,g,b)});
@@ -17,11 +17,11 @@ function roomMap(renderer){
     mesh.scale.set(w,h,d);
     studio.add(mesh);
   }
-  for(let i=0;i<12;i++)source(-6,.37,(i-5.5)*10/6,.05,3.55,1.54,3.9,4.55,5.35);
+  for(let i=0;i<12;i++)source(-6,.37,(i-5.5)*10/6,.05,3.55,1.54,3.4,3.65,4.1);
   for(const x of [-2.9,2.9]){
-    for(const z of rows)source(x,2.15,z,4.08,.05,.09,13,11.75,10.1);
+    for(const z of rows)source(x,2.15,z,4.08,.05,.09,8.5,8.0,7.2);
   }
-  source(5.85,.16,0,.05,2.62,18.55,.9,1,1.1);
+  source(5.85,.16,0,.05,2.62,18.55,1.12,1.15,1.2);
   source(0,-.2,10,4.5,2.7,.05,2.1,2.4,2.7);
   source(0,.3,-9.9,11.5,3.65,.05,.26,.21,.17);
   source(0,-1.72,0,12,.05,20,.155,.16,.17);
@@ -35,14 +35,14 @@ function roomMap(renderer){
 export function lightHall(scene,renderer,mobile,hdr){
   const env=hdr?roomMap(renderer):null;
   if(env)scene.environment=env.texture;
-  scene.environmentIntensity=.65;
-  const sky=new T.HemisphereLight('#e7f0ff','#eddcd1',hdr?1.16:2.65);
-  const sun=new T.DirectionalLight('#fff4e3',7.8);
+  scene.environmentIntensity=.8;
+  const sky=new T.HemisphereLight('#edf1f7','#e6d9ce',hdr?1.5:2.8);
+  const sun=new T.DirectionalLight('#fff6e9',5.7);
   sun.position.copy(sunDirection).multiplyScalar(12);sun.castShadow=true;
   Object.assign(sun.shadow.camera,{left:-12,right:12,top:9,bottom:-9,near:.25,far:31});
   sun.shadow.mapSize.setScalar(mobile?1024:2048);
   sun.shadow.bias=-.00016;sun.shadow.normalBias=.012;
-  sun.shadow.intensity=.85;
+  sun.shadow.intensity=.76;
   scene.add(sky,sun);
   return env;
 }
@@ -54,7 +54,7 @@ const roomIrradiance=`
   vec3 n = inverseTransformDirection(normal,viewMatrix);
   float depth = max(0.,p.x+6.07);
   vec2 pane = p.yz + depth * vec2(${sunDirection.y},${sunDirection.z});
-  float penumbra = .025+.032*depth;
+  float penumbra = .055+.052*depth;
   float opening = min(min(pane.x-.29,3.85-pane.x),9.94-abs(pane.y));
   float post = abs(mod(pane.y+1.65,3.30)-1.65);
   float frame = min(min(post-.11,1.615-post),abs(pane.x-1.55)-.035);
@@ -62,28 +62,37 @@ const roomIrradiance=`
   reflectedLight.directDiffuse *= sunlit;
   reflectedLight.directSpecular *= sunlit;
 
-  // Рассеянный свет неба и тёплые полосы на высоте 3,85 м.
-  float skylight = (1.-smoothstep(.0,10.8,depth)) * (.6+.4*max(0.,-n.x));
+  // Небо, отражённый свет и два протяжённых ряда потолочных светильников.
+  // Между соседними светильниками плавно смешиваем вклад, без полос на полу.
+  float skylight = (1.-smoothstep(.0,12.5,depth)) * (.65+.35*max(0.,-n.x));
   float lampX = p.x<0. ? -2.9 : 2.9;
-  float lampZ = p.z < -8. ? -9. : clamp(2.+3.*floor((p.z-.5)/3.),-7.,8.);
-  vec3 toLamp = vec3(lampX-p.x,3.85-p.y,lampZ-p.z);
+  float z0 = p.z < -7. ? -9. : clamp(-7.+3.*floor((p.z+7.)/3.),-7.,5.);
+  float z1 = p.z < -7. ? -7. : z0+3.;
+  float blend = smoothstep(z0,z1,p.z);
+  vec3 toLamp = vec3(lampX-p.x,3.85-p.y,z0-p.z);
   toLamp.x -= clamp(toLamp.x,-1.95,1.95);
-  float falloff = dot(toLamp,toLamp);
-  // На границе соседних полос гасим поперечную составляющую.
-  toLamp.x *= smoothstep(0.,.65,abs(p.x));
-  toLamp.z *= 1.-smoothstep(.55,1.,abs(toLamp.z));
-  float led = (.25+.75*max(0.,dot(n,toLamp)*inversesqrt(.35+falloff))) / (1.+.14*falloff);
-  float spill = smoothstep(3.25,4.10,p.y) / (1.+6.*falloff);
-  irradiance += vec3(1.2,1.5,1.94)*skylight + vec3(4.25,3.73,3.12)*(led+1.3*spill);
-  float bounce = smoothstep(-1.,5.85,p.x)*(.75+.45*max(0.,n.x));
-  irradiance += vec3(1.12,1.29,1.44)*bounce;
+  vec3 toNext = vec3(toLamp.xy,z1-p.z);
+  float falloff = dot(toLamp,toLamp), falloff2 = dot(toNext,toNext);
+  // Плавная смена левого и правого рядов над центральным проходом.
+  float mid = smoothstep(0.,.75,abs(p.x));
+  toLamp.x *= mid;
+  toNext.x *= mid;
+  float led0 = (.35+.65*max(0.,dot(n,toLamp)*inversesqrt(.45+falloff))) / (1.+.11*falloff);
+  float led1 = (.35+.65*max(0.,dot(n,toNext)*inversesqrt(.45+falloff2))) / (1.+.11*falloff2);
+  float led = mix(led0,led1,blend);
+  float spill = smoothstep(3.18,4.10,p.y) / (1.+3.5*mix(falloff,falloff2,blend));
+  irradiance += vec3(1.48,1.65,1.88)*skylight + vec3(4.65,4.35,3.95)*(led+1.15*spill);
+  float bounce = smoothstep(-2.,5.85,p.x)*(.7+.3*max(0.,n.x));
+  irradiance += vec3(1.53,1.48,1.40)*bounce;
   if(isOrthographic)irradiance += vec3(2.05)*(1.-sunlit);
   #include <lights_fragment_end>
 
   float wall = min(5.91-abs(p.x),9.91-abs(p.z));
-  float edge = (1.-smoothstep(.0,.48,wall))*(1.-smoothstep(.0,.55,p.y));
-  float joint = smoothstep(3.4,4.25,p.y)*(1.-smoothstep(0.,.62,wall));
-  float occlusion = 1.-.44*edge-.37*joint;
+  // Контактные зоны неподвижной архитектуры: стены/пол/потолок.
+  float edge = (1.-smoothstep(.0,.36,wall))*(1.-smoothstep(.0,.40,p.y));
+  float joint = smoothstep(3.65,4.25,p.y)*(1.-smoothstep(0.,.45,wall));
+  float corner = (1.-smoothstep(.0,.55,5.91-abs(p.x)))*(1.-smoothstep(.0,.55,9.91-abs(p.z)));
+  float occlusion = 1.-.34*edge-.31*joint-.15*corner;
   reflectedLight.indirectDiffuse *= occlusion;
   reflectedLight.indirectSpecular *= occlusion;
 `;
@@ -108,10 +117,11 @@ function roomLight(shader){
 
 // Высота в метрах одинакова на всех стенах и в отражении. Световую
 // полосу и мягкий ореол рисуем вместе с отделкой, без прохода постобработки.
-function wallLight(shader,plasterMap){
+function wallLight(shader,plasterMap,plasterNormal){
   roomLight(shader);
   shader.uniforms.wallPlaster={value:plasterMap};
-  shader.fragmentShader='uniform sampler2D wallPlaster;\n'+shader.fragmentShader
+  shader.uniforms.wallPlasterNormal={value:plasterNormal};
+  shader.fragmentShader='uniform sampler2D wallPlaster;\nuniform sampler2D wallPlasterNormal;\n'+shader.fragmentShader
     .replace('#include <color_fragment>',`
       float boardPixel = max(fwidth(vColor.g),.001);
       float gap = abs(fract(vColor.g+.5)-.5);
@@ -119,38 +129,56 @@ function wallLight(shader,plasterMap){
       diffuseColor.rgb *= mix(vColor.r,.18,groove);
       vec3 wallPos = cameraPosition - vViewPosition * mat3(viewMatrix);
       vec2 wallUV = vec2(abs(wallPos.z)>9.85 ? wallPos.x : wallPos.z,wallPos.y);
-      float grain = texture2D(wallPlaster,wallUV*.43).r/.086;
-      vec3 graphite = vec3(.046,.053,.064)*mix(1.,grain,.32);
+      float grain = texture2D(wallPlaster,wallUV*.62).r/.086;
+      vec3 graphite = vec3(.053,.058,.065)*mix(1.,grain,.19);
       float seam = wallPos.y-3.05;
       float pixel = max(fwidth(wallPos.y),.001);
       float wallEdge = max(.0065,pixel*.5);
       float oak = smoothstep(-wallEdge,wallEdge,max(seam,.54-wallPos.y));
-      diffuseColor.rgb = mix(graphite,diffuseColor.rgb*.55,oak);`)
+      diffuseColor.rgb = mix(graphite,diffuseColor.rgb*.50,oak);`)
+    .replace('#include <roughnessmap_fragment>',`
+      #include <roughnessmap_fragment>
+      roughnessFactor = mix(.84,roughnessFactor,oak);`)
+    .replace('#include <normal_fragment_maps>',`
+      #include <normal_fragment_maps>
+      // Штукатурка имеет собственные микронеровности, без древесного рисунка.
+      vec3 plasterN = texture2D(wallPlasterNormal,wallUV*.62).xyz*2.-1.;
+      plasterN.xy *= .38;
+      vec3 plasterView = normalize(tbn*plasterN);
+      normal = normalize(mix(plasterView,normal,oak));`)
     .replace('#include <opaque_fragment>',`
       // Покрытие пикселя тонкой лентой при удалении и взгляде под углом.
       float h = abs(seam);
       float width = max(pixel,.013);
       float coverage = clamp((.0185+.5*width-h)/width,0.,min(1.,.037/width));
-      outgoingLight += vec3(1.,.62,.285)*(2.2*coverage+.35*exp(-h*8.));
+      outgoingLight += vec3(1.,.76,.48)*(1.95*coverage+.29*exp(-h*7.));
       #include <opaque_fragment>`);
 }
 
+// Масштаб микрорельефа и шероховатости соответствует типу поверхности.
 const finishes=[
-  // Оттенок, множители шероховатости и нормалей, интенсивность отражений.
-  ['Satin graphite',0xedeeef,1.15,.5,1.02],
-  ['Machined chrome',0xf4f6fa,.85,.46,1.02],
-  ['Brushed stainless',0xf5f8ff,.94,.62,.98],
-  ['Dense black',0xebf1fc,1.025,.70,.85],
-  ['Black textured vinyl',0xf3f7fd,.97,.76,.9],
-  ['Textured black running',0xe6ebef,1.08,.78,.7],
-  ['Warm white oak',0xdfe3e1,1.25,.61,.64],
-  ['Matte black molded',0xededf0,1.06,.7,.82],
-  ['Black painted industrial',0xffffff,1.03,.58,.95],
-  ['Dark charcoal',0xe2e7e9,1.04,.64,.78],
-  ['Olive green',0xe0e9db,1.08,.63,.68]
+  ['Satin graphite',0xf2f2f2,1.38,.38,.77,.74],
+  ['Machined chrome',0xdfe3e6,1.35,.27,.84,.97],
+  ['Brushed stainless',0xe5e7e9,1.26,.40,.85,.98],
+  ['Dense black',0xf0f0f0,1.24,.36,.60,1.0],
+  ['Black textured vinyl',0xf7f6f5,1.22,.56,.66,1.0],
+  ['Textured black running',0xecedee,1.20,.56,.54,1.0],
+  ['Warm white oak',0xf1ebdf,1.26,.44,.62,1.0],
+  ['Matte black molded',0xf1f1f1,1.22,.52,.66,.75],
+  ['Black painted industrial',0xf0f1f2,1.21,.30,.67,.75],
+  ['Dark charcoal',0xf2f2f2,1.08,.44,.58,1.0],
+  ['Olive green',0xe6eadf,1.08,.63,.62,1.0]
 ];
 
-export function finishMaterial(m,mobile,anisotropy,environment,plasterMap){
+// Сохраняем зерно резины и краски, убирая неестественные крупные пятна.
+function calmSurface(shader,average,amount){
+  roomLight(shader);
+  shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',`
+    #include <map_fragment>
+    diffuseColor.rgb = mix(diffuseColor.rgb,vec3(${average})*diffuse,${amount});`);
+}
+
+export function finishMaterial(m,mobile,anisotropy,environment,plasterMap,plasterNormal){
   if(m.map)m.map.anisotropy=Math.min(mobile?2:6,anisotropy);
   if(m.emissiveMap)m.emissiveMap.anisotropy=Math.min(mobile?2:4,anisotropy);
   if(/^(Dense black|Warm white oak|Textured black running|Olive green)/.test(m.name)){
@@ -159,11 +187,11 @@ export function finishMaterial(m,mobile,anisotropy,environment,plasterMap){
   // Без HDR нет карты окружения. Сохраняем рассеянную составляющую металла.
   if(!environment)m.metalness*=.55;
   if(m.name.startsWith('Exterior garden')){
-    m.emissiveIntensity=1.25;
+    m.emissiveIntensity=1.19;
     return;
   }
   if(m.name.startsWith('Warm white linear')){
-    m.emissiveIntensity=3.4;
+    m.emissiveIntensity=3.0;
     return;
   }
   if(m.transparent||m.emissiveMap)return;
@@ -176,10 +204,20 @@ export function finishMaterial(m,mobile,anisotropy,environment,plasterMap){
       map.wrapS=map.wrapT=T.MirroredRepeatWrapping;
     }
   }
-  m.onBeforeCompile=m.name.startsWith('Warm white oak') ? shader=>wallLight(shader,plasterMap) : roomLight;
+  if(m.name.startsWith('Warm white oak')){
+    m.onBeforeCompile=shader=>wallLight(shader,plasterMap,plasterNormal);
+    m.customProgramCacheKey=()=> 'room-wall-detail-v2';
+  }else if(m.name.startsWith('Dense black')){
+    m.onBeforeCompile=shader=>calmSurface(shader,.038,.50);
+    m.customProgramCacheKey=()=> 'room-rubber-v2';
+  }else if(m.name.startsWith('Black painted industrial')){
+    m.onBeforeCompile=shader=>calmSurface(shader,.016,.58);
+    m.customProgramCacheKey=()=> 'room-ceiling-v2';
+  }else m.onBeforeCompile=roomLight;
   const spec=finishes.find(([key])=>m.name.startsWith(key));
   if(!spec)return;
-  const [,tint,roughness,detail,reflection]=spec;
+  const [,tint,roughness,detail,reflection,metal]=spec;
+  m.metalness*=metal;
   m.color.multiply(new T.Color(tint));
   m.roughness=roughness;
   m.normalScale.multiplyScalar(detail);
@@ -197,15 +235,15 @@ export function contactShadow(group,local){
     const z=((j+.5)/ny-.5)*d;
     for(let i=0;i<nx;i++){
       const x=((i+.5)/nx-.5)*w;
-      const broad=Math.exp(-1.85*((x/local.w)**4+(z/local.d)**4));
+      const broad=Math.exp(-2.1*((x/local.w)**4+(z/local.d)**4));
       let closest=Infinity;
       for(const [px,pz,sx,sz] of pads){
         const u=Math.max(0,Math.abs(x+local.x-px)-sx/2);
         const v=Math.max(0,Math.abs(z+local.z-pz)-sz/2);
         closest=Math.min(closest,u*u+v*v);
       }
-      const contact=.52*Math.exp(-closest*220)+.29*Math.exp(-closest*21);
-      pixels[4*(j*nx+i)+3]=Math.round(255*Math.min(.86,contact+.38*broad));
+      const contact=.51*Math.exp(-closest*220)+.25*Math.exp(-closest*17);
+      pixels[4*(j*nx+i)+3]=Math.round(255*Math.min(.83,contact+.29*broad));
     }
   }
   const map=new T.DataTexture(pixels,nx,ny);
