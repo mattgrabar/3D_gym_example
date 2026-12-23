@@ -45,32 +45,61 @@ function batchCopies(scene,room){
   };
 }
 
-function reflections(scene, renderer){
-  const mirrors=[];
-  if(!renderer.extensions.has('EXT_color_buffer_float') && !renderer.extensions.has('EXT_color_buffer_half_float'))return;
-  const res=mobile?288:560;
-  for(const [w,x,z,angle] of [[10.7,0,-9.821,0],[18.55,5.841,0,-Math.PI/2]]){
-    const mirror=new Reflector(new T.PlaneGeometry(w,2.62),{
-      textureWidth:res,textureHeight:res*.625,multisample:0,color:0xb3b6b9,clipBias:.001
-    });
-    mirror.position.set(x,1.86,z);mirror.rotation.y=angle;
-    const project=mirror.onBeforeRender;
-    mirror.updateMatrixWorld();
-    const bounds=new T.Box3().setFromObject(mirror);
-    const frustum=new T.Frustum(),vp=new T.Matrix4();
-    // Отражаем зал один раз, исключая вложенный проход между двумя зеркалами.
-    mirror.onBeforeRender=function(r,world,camera,...args){
-      if(!camera.isPerspectiveCamera)return;
-      vp.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
-      if(!frustum.setFromProjectionMatrix(vp).intersectsBox(bounds))return;
-      const hidden=mirrors.filter(m=>m!==mirror&&m.visible);
-      for(const m of hidden)m.visible=false;
-      try{project.call(this,r,world,camera,...args);}
-      finally{for(const m of hidden)m.visible=true;}
-    };
-    mirrors.push(mirror);scene.add(mirror);
+// В GLB стекло обеих стен объединено, как и стыки с рамами.
+// Оставляем отделку дальней стены и раму длинного зеркала у x=5.84.
+function removeMirrorPanels(architecture){
+  for(const mesh of [...architecture.children]){
+    const name=mesh.material?.name||'';
+    if(name.startsWith('Silvered mirror')||name.startsWith('Matte black molded')){
+      mesh.removeFromParent();
+    }else if(name.startsWith('Blackened machined')){
+      const geometry=mesh.geometry,{index,attributes:{position}}=geometry;
+      const side=[];
+      for(let i=0;i<index.count;i+=3){
+        if(position.getX(index.getX(i))>5.7)side.push(index.getX(i),index.getX(i+1),index.getX(i+2));
+      }
+      geometry.setIndex(side);
+    }
   }
-  return mirrors;
+}
+
+function wallMirror(scene,renderer){
+  const hdr=renderer.extensions.has('EXT_color_buffer_float')||renderer.extensions.has('EXT_color_buffer_half_float');
+  const mirror=new Reflector(new T.PlaneGeometry(18.55,2.62),{
+    textureWidth:1,textureHeight:1,multisample:mobile?0:2,color:0xf1f6f6,
+    shader:{
+      ...Reflector.ReflectorShader,
+      fragmentShader:`
+        uniform vec3 color;
+        uniform sampler2D tDiffuse;
+        varying vec4 vUv;
+        void main(){
+          gl_FragColor=vec4(texture2DProj(tDiffuse,vUv).rgb*color,1.);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }`
+    }
+  });
+  mirror.position.set(5.8425,1.86,0);mirror.rotation.y=-Math.PI/2;
+  const target=mirror.getRenderTarget();
+  if(!hdr)target.texture.type=T.UnsignedByteType;
+  const size=new T.Vector2();
+  const project=mirror.onBeforeRender;
+  mirror.updateMatrixWorld();
+  const bounds=new T.Box3().setFromObject(mirror);
+  const frustum=new T.Frustum(),vp=new T.Matrix4();
+  mirror.onBeforeRender=function(r,world,camera,...args){
+    if(!camera.isPerspectiveCamera)return;
+    vp.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
+    if(!frustum.setFromProjectionMatrix(vp).intersectsBox(bounds))return;
+    r.getDrawingBufferSize(size);
+    const scale=Math.min(1,(mobile?768:1440)/Math.max(size.x,size.y));
+    target.setSize(Math.max(1,Math.round(size.x*scale)),Math.max(1,Math.round(size.y*scale)));
+    mirror.camera.layers.mask=camera.layers.mask;
+    project.call(this,r,world,camera,...args);
+  };
+  scene.add(mirror);
+  return mirror;
 }
 
 export async function loadHall(canvas,equipment,modelBytes){
@@ -85,6 +114,7 @@ export async function loadHall(canvas,equipment,modelBytes){
   const loader=new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   const model=await loader.parseAsync(modelBytes,new URL('./assets/',import.meta.url).href);
   const light=lightHall(scene,renderer,mobile);
+  removeMirrorPanels(model.scene.getObjectByName('Architecture'));
   scene.add(model.scene);
   const room=new Map();
   const shadows=new Map();
@@ -110,25 +140,19 @@ export async function loadHall(canvas,equipment,modelBytes){
       finishMaterial(m,mobile,anisotropy,light.texture);
       materials.add(m);
     }
-    if(m.name.startsWith('Silvered mirror'))o.userData.mirrorBacking=true;
-    // Мелкая фурнитура остаётся на основной камере. У отражения отдельный слой.
-    if(/^(Blackened|Dark recessed|Metallic details|Vinyl edge|Charcoal satin|Маркировка|Printed stack|Neutral instructional|Console blue)/.test(m.name)){
-      o.layers.set(1);
-    }
   });
   const arrange=batchCopies(scene,room);
   const roof=model.scene.getObjectByName('Ceiling'),garden=model.scene.getObjectByName('Garden');
-  const mirrors=reflections(scene,renderer)||[];
+  const mirror=wallMirror(scene,renderer);
   function inside(tour){
     arrange(tour);
     garden.visible=roof.visible=tour;
-    for(const mirror of mirrors)mirror.visible=tour;
-    model.scene.traverse(o=>{if(o.userData.mirrorBacking)o.visible=!tour||mirrors.length===0;});
+    mirror.visible=tour;
     scene.background.set(tour?'#c3d6e0':'#1a1e20');
   }
   renderer.shadowMap.needsUpdate=true;
   return {renderer,scene,room,inside,dispose(){
-    for(const m of mirrors)m.dispose();
+    mirror.dispose();
     const maps=new Set();
     scene.traverse(o=>{
       if(o.isInstancedMesh)o.dispose();
