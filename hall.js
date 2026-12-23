@@ -119,6 +119,113 @@ function removeMirrorPanels(architecture){
   }
 }
 
+function pavingTexture(){
+  const canvas=document.createElement('canvas');
+  canvas.width=canvas.height=256;
+  const ctx=canvas.getContext('2d');
+  const pixels=ctx.createImageData(256,256);
+  let seed=1729;
+  const random=()=>((seed=(1664525*seed+1013904223)>>>0)/4294967296);
+  for(let y=0;y<256;y++)for(let x=0;x<256;x++){
+    const i=(y*256+x)*4;
+    const row=Math.floor(y/128),col=Math.floor((x+row*64)/128);
+    const seam=y%128<2||(x+row*64)%128<2;
+    const mottling=6*Math.sin(x*.09)*Math.sin(y*.073);
+    const value=seam?160:219+((row+col)%3-1)*4+mottling+(random()-.5)*18;
+    pixels.data[i]=pixels.data[i+1]=pixels.data[i+2]=value;
+    pixels.data[i+3]=255;
+  }
+  ctx.putImageData(pixels,0,0);
+  const texture=new T.CanvasTexture(canvas);
+  texture.wrapS=texture.wrapT=T.RepeatWrapping;
+  texture.colorSpace=T.SRGBColorSpace;
+  return texture;
+}
+
+function repairGarden(garden){
+  const photo=garden.children.find(o=>o.material?.name.startsWith('Exterior garden'));
+  const grass=garden.children.find(o=>o.material?.name.startsWith('Outdoor grass'));
+  const walk=garden.children.find(o=>o.material?.name.startsWith('Outdoor concrete'));
+  if(!photo||!grass||!walk)throw new Error('Garden geometry is missing');
+
+  // The original photograph was on two crossing planes at x=-13 and z=18.
+  // A single curved backdrop uses the same photo, at a common horizon,
+  // with the return section hidden behind the opaque walls of the hall.
+  const radius=25,bottom=-8.8,top=17.2,segments=160;
+  const positions=[],uv=[],indices=[];
+  // Preserve the original photo's vertical perspective; the lawn meets
+  // the lower grassy portion instead of exposing a backdrop edge.
+  const levels=[[bottom,1],[top,0]];
+  for(let i=0;i<=segments;i++){
+    const t=i/segments,angle=(10+360*t)*Math.PI/180;
+    const x=radius*Math.cos(angle),z=radius*Math.sin(angle);
+    const u=t<=.75?t/.75:(1-t)/.25;
+    for(const [y,v] of levels){positions.push(x,y,z);uv.push(u,v);}
+    if(i<segments)for(let band=0;band<levels.length-1;band++){
+      const a=i*levels.length+band,b=a+levels.length;
+      indices.push(a,b,a+1,a+1,b,b+1);
+    }
+  }
+  const geometry=new T.BufferGeometry();
+  geometry.setAttribute('position',new T.Float32BufferAttribute(positions,3));
+  geometry.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
+  geometry.setIndex(indices);geometry.computeVertexNormals();
+  const panorama=new T.Mesh(geometry,photo.material);
+  panorama.name='Continuous garden panorama';
+  // Remove the obsolete intersecting backdrop without changing its photo.
+  photo.removeFromParent();photo.geometry.dispose();garden.add(panorama);
+
+  // One continuous lawn under both paths prevents gaps, floating lawn strips,
+  // and seeing the lower edge of the photograph from any doorway/window.
+  const lawnGeometry=new T.PlaneGeometry(2*(radius+2),2*(radius+2));
+  const lawnUv=lawnGeometry.attributes.uv;
+  for(let i=0;i<lawnUv.count;i++)lawnUv.setXY(i,lawnUv.getX(i)*28,lawnUv.getY(i)*28);
+  // Sample an unobstructed patch of grass from this very same photograph,
+  // so the extended ground has its texture, colour and exposure.
+  const image=photo.material.emissiveMap.image;
+  const sample=document.createElement('canvas');
+  sample.width=sample.height=256;
+  const grassCtx=sample.getContext('2d');
+  // The distant lawn is a narrow horizontal strip in the photograph.
+  // Resampling its actual colours avoids stretching that strip into bands.
+  grassCtx.drawImage(image,image.width*.51,image.height*.638,
+    image.width*.12,image.height*.025,0,0,128,32);
+  const colours=grassCtx.getImageData(0,0,128,32).data;
+  const grassPixels=grassCtx.createImageData(256,256);
+  let seed=7829;
+  const rand=()=>((seed=(1664525*seed+1013904223)>>>0)/4294967296);
+  for(let y=0;y<256;y++)for(let x=0;x<256;x++){
+    const i=(y*256+x)*4,src=Math.floor(rand()*128*32)*4;
+    const grain=(rand()-.5)*18+5*Math.sin(x*.15)*Math.sin(y*.17);
+    for(let c=0;c<3;c++)grassPixels.data[i+c]=colours[src+c]+grain;
+    grassPixels.data[i+3]=255;
+  }
+  grassCtx.putImageData(grassPixels,0,0);
+  const grassMap=new T.CanvasTexture(sample);
+  grassMap.colorSpace=T.SRGBColorSpace;
+  grassMap.wrapS=grassMap.wrapT=T.MirroredRepeatWrapping;
+  const lawnMaterial=photo.material.clone();
+  lawnMaterial.name='Outdoor lawn continuation';
+  lawnMaterial.emissiveIntensity=1.0;
+  lawnMaterial.emissiveMap=grassMap;
+  const lawn=new T.Mesh(lawnGeometry,lawnMaterial);
+  lawn.rotation.x=-Math.PI/2;lawn.position.y=-.065;
+  lawn.name='Continuous exterior ground';
+  grass.removeFromParent();grass.geometry.dispose();grass.material.dispose();garden.add(lawn);
+
+  // The existing pavement stays in its original place. Map the small tile
+  // texture in world units, avoiding a single flat grey surface.
+  const walkGeometry=walk.geometry,walkPos=walkGeometry.attributes.position;
+  const walkUv=walkGeometry.attributes.uv,walkNormal=walkGeometry.attributes.normal;
+  for(let i=0;i<walkUv.count;i++){
+    const x=walkPos.getX(i),y=walkPos.getY(i),z=walkPos.getZ(i);
+    const vertical=Math.abs(walkNormal.getY(i))<.5;
+    const u=vertical&&Math.abs(walkNormal.getX(i))>.5?z:x;
+    walkUv.setXY(i,u/.92,(vertical?y:z)/.92);
+  }
+  walkUv.needsUpdate=true;
+  walk.material.map=pavingTexture();
+}
 function repairEntrance(architecture){
   const chrome=architecture.children.find(o=>o.material?.name.startsWith('Machined chrome'));
   const steel=architecture.children.find(o=>o.material?.name.startsWith('Brushed stainless steel'));
@@ -263,6 +370,7 @@ export async function loadHall(canvas,equipment,modelBytes){
   const plasterMap=architecture.children.find(o=>o.material?.name.startsWith('Dark charcoal')).material.map;
   removeMirrorPanels(architecture);
   repairEntrance(architecture);
+  repairGarden(model.scene.getObjectByName('Garden'));
   scene.add(model.scene);
   const room=new Map();
   const shadows=new Map();

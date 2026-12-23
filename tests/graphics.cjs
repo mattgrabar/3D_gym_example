@@ -60,6 +60,19 @@ async function check(browser,mobile,noHDR){
     }
     expect(Math.abs((rightMin+rightMax)/2-.25)<1e-5,'Right entrance handle alignment');
     expect(world.getObjectByName('Aligned entrance doors').children.length===12,'Door frame and mounts');
+    const garden=world.getObjectByName('Garden');
+    const backdrop=world.getObjectByName('Continuous garden panorama');
+    const ground=world.getObjectByName('Continuous exterior ground');
+    expect(garden.children.includes(backdrop)&&garden.children.includes(ground),'Continuous outdoor background');
+    expect(garden.children.filter(o=>o.material?.name.startsWith('Exterior garden photographic')).length===1,'Single original photograph');
+    const bp=backdrop.geometry.attributes.position,bu=backdrop.geometry.attributes.uv;
+    expect(bp.count>200,'Curved photograph geometry');
+    for(let k=0;k<2;k++){
+      const a=new T.Vector3().fromBufferAttribute(bp,k),b=new T.Vector3().fromBufferAttribute(bp,bp.count-2+k);
+      expect(a.distanceTo(b)<1e-4&&Math.abs(bu.getX(k)-bu.getX(bp.count-2+k))<1e-5,'Panorama closed without a seam');
+    }
+    ground.geometry.computeBoundingBox();
+    expect(ground.geometry.boundingBox.max.x>=25&&ground.geometry.boundingBox.max.y>=25,'Ground reaches backdrop');
     const mirrors=world.children.filter(o=>o.isReflector);
     expect(mirrors.length===1,'Количество зеркал');
     const [mirror]=mirrors,virtual=mirror.camera,target=mirror.getRenderTarget();
