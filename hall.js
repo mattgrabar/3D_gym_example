@@ -52,13 +52,16 @@ function removeMirrorPanels(architecture){
     const name=mesh.material?.name||'';
     if(name.startsWith('Silvered mirror')||name.startsWith('Matte black molded')){
       mesh.removeFromParent();
-    }else if(name.startsWith('Blackened machined')){
+    }else if(name.startsWith('Blackened machined')||name.startsWith('Warm white oak')){
+      // За короткой подложкой уже есть стена со штукатуркой.
+      const frame=name.startsWith('Blackened machined');
       const geometry=mesh.geometry,{index,attributes:{position}}=geometry;
-      const side=[];
+      const kept=[];
       for(let i=0;i<index.count;i+=3){
-        if(position.getX(index.getX(i))>5.7)side.push(index.getX(i),index.getX(i+1),index.getX(i+2));
+        const a=index.getX(i);
+        if(frame?position.getX(a)>5.7:position.getZ(a)>-9.835)kept.push(a,index.getX(i+1),index.getX(i+2));
       }
-      geometry.setIndex(side);
+      geometry.setIndex(kept);
     }
   }
 }
@@ -108,7 +111,7 @@ export async function loadHall(canvas,equipment,modelBytes){
   const renderer=new T.WebGLRenderer({canvas,antialias:!mobile,powerPreference:'high-performance'});
   renderer.setPixelRatio(Math.min(window.devicePixelRatio,mobile?1.15:1.55));
   renderer.toneMapping=T.ACESFilmicToneMapping;
-  renderer.toneMappingExposure=1.11;
+  renderer.toneMappingExposure=1.055;
   renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFSoftShadowMap;
   renderer.shadowMap.autoUpdate=false;
   const loader=new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
