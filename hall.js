@@ -57,24 +57,39 @@ function batchCopies(scene,room){
 
 // Сплошная обшивка из досок с фасками. Стыки тоже закрыты дубом.
 // Смещаем участок текстуры для каждой доски, сохраняя волокна вдоль неё.
-function oakWall(material){
+function oakWalls(material){
   const positions=[],uv=[],colors=[],indices=[];
-  const count=75,width=12/count;
-  for(let i=0;i<count;i++){
-    const x=-6.05+i*width,u=(i*.618034)%1;
-    const profile=[[0,-9.879],[.004,-9.87],[width-.004,-9.87],[width,-9.879]];
-    for(let j=0;j<3;j++){
-      const start=positions.length/3;
-      for(const [offset,z] of [profile[j],profile[j+1]]){
-        positions.push(x+offset,0,z,x+offset,4.2,z);
-        const s=u+offset*.45;
-        const shade=(offset===0||offset===width) ? .18 : .87+.12*Math.sin(i*2.3);
-        colors.push(shade,shade,shade,shade,shade,shade);
-        uv.push(s,.99,s,.01);
+  // Направление обхода задаёт нормаль внутрь зала. Все участки в одном меше.
+  function strip(x,z,dx,dz,bottom=0,top=4.2){
+    const length=Math.hypot(dx,dz),count=Math.round(length/.16);
+    const width=length/count,tx=dx/length,tz=dz/length;
+    const profile=[[0,.009],[.004,0],[width-.004,0],[width,.009]];
+    for(let i=0;i<count;i++){
+      const u=(i*.618034)%1;
+      for(let j=0;j<3;j++){
+        const start=positions.length/3;
+        for(const [offset,depth] of [profile[j],profile[j+1]]){
+          const along=i*width+offset;
+          const px=x+tx*along+tz*depth,pz=z+tz*along-tx*depth;
+          positions.push(px,bottom,pz,px,top,pz);
+          const s=u+offset*.45;
+          const shade=(offset===0||offset===width) ? .18 : .87+.12*Math.sin(i*2.3);
+          colors.push(shade,shade,shade,shade,shade,shade);
+          uv.push(s,.99-.98*bottom/4.2,s,.99-.98*top/4.2);
+        }
+        indices.push(start,start+2,start+1,start+1,start+2,start+3);
       }
-      indices.push(start,start+2,start+1,start+1,start+2,start+3);
     }
   }
+  strip(-6.05,-9.87,12,0);
+  strip(5.9,-9.91,0,19.83); // За плоскостью зеркала
+  // Вход шириной 4,8 м и высотой 2,9 м.
+  strip(5.94,9.89,-3.54,0);
+  strip(2.4,9.89,-4.8,0,2.9);
+  strip(-2.4,9.89,-3.65,0);
+  // Только глухие полосы под окнами и над ними.
+  strip(-5.93,9.92,0,-19.83,0,.26);
+  strip(-5.93,9.92,0,-19.83,3.88);
   const geometry=new T.BufferGeometry();
   geometry.setAttribute('position',new T.Float32BufferAttribute(positions,3));
   geometry.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
@@ -82,28 +97,28 @@ function oakWall(material){
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
   geometry.computeTangents();
-  const oak=material.clone();
-  oak.vertexColors=true;
-  return new T.Mesh(geometry,oak);
+  material.vertexColors=true;
+  return new T.Mesh(geometry,material);
 }
 
 // В GLB стекло обеих стен объединено, как и стыки с рамами.
-// Сохраняем раму и рейки у длинного зеркала на боковой стене.
+// Сохраняем раму длинного зеркала, старые рейки заменяем общей обшивкой.
 function removeMirrorPanels(architecture){
   for(const mesh of [...architecture.children]){
     const name=mesh.material?.name||'';
     if(name.startsWith('Silvered mirror')||name.startsWith('Matte black molded')){
       mesh.removeFromParent();
-    }else if(name.startsWith('Blackened machined')||name.startsWith('Warm white oak')){
-      const frame=name.startsWith('Blackened machined');
+    }else if(name.startsWith('Warm white oak')){
+      mesh.removeFromParent();
+      architecture.add(oakWalls(mesh.material));
+    }else if(name.startsWith('Blackened machined')){
       const geometry=mesh.geometry,{index,attributes:{position}}=geometry;
       const kept=[];
       for(let i=0;i<index.count;i+=3){
         const a=index.getX(i);
-        if(frame?position.getX(a)>5.7:position.getZ(a)>-9.65)kept.push(a,index.getX(i+1),index.getX(i+2));
+        if(position.getX(a)>5.7)kept.push(a,index.getX(i+1),index.getX(i+2));
       }
       geometry.setIndex(kept);
-      if(!frame)architecture.add(oakWall(mesh.material));
     }
   }
 }
