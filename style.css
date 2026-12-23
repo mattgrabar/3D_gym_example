@@ -71,3 +71,6 @@ footer a:hover{color:var(--fg)}
   .equipment-card dt{font-size:10px}
 }
 @media(prefers-reduced-motion:reduce){.equipment-card{transition:none}}
+
+/* Управление остаётся поверх карточки, но не сдвигает её в пространстве. */
+.scene-top,#stick,#rotate,#sceneHint{z-index:3}

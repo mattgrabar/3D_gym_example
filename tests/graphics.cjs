@@ -122,11 +122,26 @@ async function check(browser,mobile,noHDR){
     function aimCard(pose,target){
       eye.position.set(...pose);eye.lookAt(...target);api.pause(false);frame(240);
     }
-    aimCard([1.95,1.6,-1.13],[0,1.2,-1.13]);
-    expect(card.classList.contains('visible')&&card.dataset.equipmentId==='45 degree leg press','Карточка жима ногами');
+    function checkFixedAnchor(e){
+      // Восстанавливаем проекцию нижнего центра карточки из размеров модели.
+      const [a,b]=e.bbox_local_m;
+      const local=new T.Vector3((a[0]+b[0])/2,b[2]+.18,-(a[1]+b[1])/2);
+      const group=world.children.flatMap(o=>o.children).find(o=>o.userData.equipmentId===e.id)
+        ||world.children.find(o=>o.userData.equipmentId===e.id);
+      // Поза текущей опубликованной расстановки, с учётом поворота.
+      const p=group?group.localToWorld(local):local.applyAxisAngle(new T.Vector3(0,1,0),e.rotation).add(new T.Vector3(e.x,0,e.z));
+      const projected=p.project(eye),r=card.getBoundingClientRect(),v=canvas.getBoundingClientRect();
+      const x=v.left+(1+projected.x)*v.width/2,y=v.top+(1-projected.y)*v.height/2;
+      expect(Math.abs(r.left+r.width/2-x)<1.5&&Math.abs(r.bottom-y)<1.5,'Карточка не смещается от фиксированной 3D-точки');
+    }
+    const press=equipment.find(o=>o.id==='45 degree leg press');
+    aimCard([1.95,1.6,-1.13],[0,2.12,-1.13]);
+    expect(card.classList.contains('visible')&&card.dataset.equipmentId===press.id,'Карточка жима ногами');
     expect(card.querySelector('strong').textContent==='Жим ногами'&&card.querySelectorAll('dd').length===3,'Название и три поля');
     const r=card.getBoundingClientRect(),v=canvas.getBoundingClientRect();
-    expect(r.left>=v.left&&r.right<=v.right&&r.top>=v.top&&r.bottom<=v.bottom,'Карточка в пределах экрана');
+    expect(r.left>=v.left&&r.right<=v.right&&r.top>=v.top&&r.bottom<=v.bottom,'Карточка в пределах экрана при взгляде на неё');
+    checkFixedAnchor(press);
+    aimCard([2.2,1.6,-1.4],[0,1.2,-1.13]);checkFixedAnchor(press);
     expect(getComputedStyle(card).pointerEvents==='none','Не перехватывает управление');
     api.pause(true);expect(!card.classList.contains('visible'),'Скрывается при паузе');
     aimCard([1.95,1.6,-1.13],[9,1.6,-1.13]);

@@ -43,34 +43,43 @@ function createEquipmentCard(canvas,room,eye){
   card.innerHTML='<div class="equipment-card-kicker">ТРЕНАЖЁР</div><strong class="equipment-card-title"></strong><dl><div><dt>Мышцы</dt><dd></dd></div><div><dt>Назначение</dt><dd></dd></div><div><dt>Уровень</dt><dd></dd></div></dl>';
   panel.append(card);
   const title=card.querySelector('strong'),values=card.querySelectorAll('dd');
-  const focus=new T.Vector3(),projected=new T.Vector3(),anchor=new T.Vector3(),forward=new T.Vector3();
+  const focus=new T.Vector3(),projected=new T.Vector3(),anchor=new T.Vector3(),anchorScreen=new T.Vector3(),forward=new T.Vector3();
   const items=[...room].map(([id,o])=>({id,o,info:getEquipmentInfo(id)})).filter(a=>a.info);
-  let active=null;
+  let active=null,activePoint=null;
   function hide(){
-    active=null;card.classList.remove('visible');card.setAttribute('aria-hidden','true');
+    active=null;activePoint=null;card.classList.remove('visible');card.setAttribute('aria-hidden','true');
   }
   function update(enabled){
     if(!enabled||!canvas.clientWidth||!canvas.clientHeight){hide();return;}
     eye.updateMatrixWorld();
     eye.getWorldDirection(forward);
-    let best=null,bestScore=Infinity;
+    let best=null,bestPoint=null,bestScore=Infinity;
     for(const item of items){
       const {o,id}=item,{box:b}=o;
       const dx=eye.position.x-b.x,dz=eye.position.z-b.z;
       const u=b.c*dx-b.s*dz,v=b.s*dx+b.c*dz;
       const distance=Math.hypot(Math.max(0,Math.abs(u)-b.w),Math.max(0,Math.abs(v)-b.d));
       if(distance>(active===id?2.15:1.9))continue;
-      // Длинная стойка с гантелями привязывается к ближайшему её участку.
-      const lu=b.w>2?T.MathUtils.clamp(u,-b.w+.3,b.w-.3):0;
-      const lv=b.d>2?T.MathUtils.clamp(v,-b.d+.3,b.d-.3):0;
-      const x=b.x+b.c*lu+b.s*lv,z=b.z-b.s*lu+b.c*lv;
+      // У каждого объекта есть постоянная точка над верхней гранью.
+      // У очень длинной стойки несколько неподвижных точек вдоль неё.
+      const us=b.w>2?[-.78,-.39,0,.39,.78].map(t=>t*b.w):[0];
+      const vs=b.d>2?[-.78,-.39,0,.39,.78].map(t=>t*b.d):[0];
       const top=o.item.bbox_local_m[1][2];
-      focus.set(x,Math.min(eye.position.y,top*.75),z);
-      if(projected.copy(focus).sub(eye.position).dot(forward)<=0)continue;
-      projected.copy(focus).project(eye);
-      if(Math.abs(projected.x)>.92||Math.abs(projected.y)>1.05)continue;
-      const score=distance+Math.abs(projected.x)*.35+(active===id?-.16:0);
-      if(score<bestScore){bestScore=score;best=item;anchor.set(x,top+.14,z);}
+      for(const lu of us)for(const lv of vs){
+        const pointId=id+':'+lu+':'+lv;
+        const x=b.x+b.c*lu+b.s*lv,z=b.z-b.s*lu+b.c*lv;
+        const y=top+.18;
+        focus.set(x,Math.min(eye.position.y,top*.75),z);
+        if(projected.copy(focus).sub(eye.position).dot(forward)<=0)continue;
+        projected.copy(focus).project(eye);
+        anchorScreen.set(x,y,z).project(eye);
+        const inView=Math.abs(projected.x)<=.92&&Math.abs(projected.y)<=1.05;
+        const labelInView=Math.abs(anchorScreen.x)<=1.1&&Math.abs(anchorScreen.y)<=1.1&&Math.abs(anchorScreen.z)<1;
+        if(!inView&&!labelInView)continue;
+        const score=distance+Math.hypot(eye.position.x-x,eye.position.z-z)*.12+
+          Math.abs(projected.x)*.35+(activePoint===pointId?-.25:0);
+        if(score<bestScore){bestScore=score;best=item;bestPoint=pointId;anchor.set(x,y,z);}
+      }
     }
     if(!best){hide();return;}
     if(active!==best.id){
@@ -78,23 +87,14 @@ function createEquipmentCard(canvas,room,eye){
       [values[0].textContent,values[1].textContent,values[2].textContent]=[best.info.muscles,best.info.purpose,best.info.level];
       card.dataset.equipmentId=active;
     }
+    activePoint=bestPoint;
+    // Проецируем неизменную пространственную точку. Нижний центр
+    // карточки точно совпадает с ней, без сдвигов к краям экрана.
     anchor.project(eye);
-    const w=canvas.clientWidth,h=canvas.clientHeight,cw=card.offsetWidth,ch=card.offsetHeight;
-    const hud=panel.querySelector('.scene-top'),rotate=panel.querySelector('#rotate');
-    const safeTop=Math.max(10,hud?hud.offsetTop+hud.offsetHeight+8:10,
-      rotate&&rotate.offsetHeight?rotate.offsetTop+rotate.offsetHeight+6:10);
-    const maxLeft=Math.max(8,w-cw-8);
-    let left=T.MathUtils.clamp((anchor.x+1)*w/2-cw/2,8,maxLeft);
-    let top=T.MathUtils.clamp((1-anchor.y)*h/2-ch-10,safeTop,Math.max(safeTop,h-ch-12));
-    // Не закрываем джойстик и подсказку по управлению, если есть место.
-    for(const control of [panel.querySelector('#stick'),panel.querySelector('#sceneHint')]){
-      if(!control?.offsetHeight)continue;
-      const x=control.offsetLeft,y=control.offsetTop,right=x+control.offsetWidth,bottom=y+control.offsetHeight;
-      if(left>=right+6||left+cw<=x-6||top>=bottom+6||top+ch<=y-6)continue;
-      if(y-ch-6>=safeTop)top=y-ch-6;
-      else if(right+6<=maxLeft)left=right+6;
-    }
-    card.style.transform='translate3d('+Math.round(left)+'px,'+Math.round(top)+'px,0)';
+    const w=canvas.clientWidth,h=canvas.clientHeight;
+    if(anchor.z<=-1||anchor.z>=1){hide();return;}
+    const x=(anchor.x+1)*w/2,y=(1-anchor.y)*h/2;
+    card.style.transform='translate3d('+x+'px,'+y+'px,0) translate(-50%,-100%)';
     card.classList.add('visible');card.setAttribute('aria-hidden','false');
   }
   return {update,hide,dispose(){card.remove();}};
