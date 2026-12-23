@@ -4,7 +4,7 @@ import * as T from './vendor/three.module.min.js';
 const sunDirection=new T.Vector3(-1,.55,.39);
 const rows=[-9,-7,-4,-1,2,5,8];
 
-export function lightHall(scene,renderer,mobile){
+function roomMap(renderer){
   // Центр карты отражений на высоте 1,70 м. Вместо отдельных источников
   // на каждый светильник строим одну карту с рассеянием по шероховатости.
   const studio=new T.Scene();
@@ -29,9 +29,14 @@ export function lightHall(scene,renderer,mobile){
   const env=pmrem.fromScene(studio,.018,.1,30);
   pmrem.dispose();panel.dispose();
   for(const o of studio.children)o.material.dispose();
-  scene.environment=env.texture;
+  return env;
+}
+
+export function lightHall(scene,renderer,mobile,hdr){
+  const env=hdr?roomMap(renderer):null;
+  if(env)scene.environment=env.texture;
   scene.environmentIntensity=.65;
-  const sky=new T.HemisphereLight('#e7f0ff','#eddcd1',1.16);
+  const sky=new T.HemisphereLight('#e7f0ff','#eddcd1',hdr?1.16:2.65);
   const sun=new T.DirectionalLight('#fff4e3',7.8);
   sun.position.copy(sunDirection).multiplyScalar(12);sun.castShadow=true;
   Object.assign(sun.shadow.camera,{left:-12,right:12,top:9,bottom:-9,near:.25,far:31});
@@ -118,6 +123,12 @@ const finishes=[
 
 export function finishMaterial(m,mobile,anisotropy,environment){
   if(m.map)m.map.anisotropy=Math.min(mobile?2:6,anisotropy);
+  if(m.emissiveMap)m.emissiveMap.anisotropy=Math.min(mobile?2:4,anisotropy);
+  if(/^(Dense black|Warm white oak|Textured black running|Olive green)/.test(m.name)){
+    m.normalMap.anisotropy=m.roughnessMap.anisotropy=Math.min(2,anisotropy);
+  }
+  // Без HDR нет карты окружения. Сохраняем рассеянную составляющую металла.
+  if(!environment)m.metalness*=.55;
   if(m.name.startsWith('Exterior garden')){
     m.emissiveIntensity=1.25;
     return;

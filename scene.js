@@ -202,7 +202,7 @@ export async function createScene(canvas,{onChange,onSelect,onModeChange,onPause
     const ratio=w/h,wide=ratio>1.18;
     // На широком экране ограничиваем растяжение по краям при повороте.
     eye.fov=Math.min(67,T.MathUtils.radToDeg(2*Math.atan(Math.tan(T.MathUtils.degToRad(50))/ratio)));
-    eye.aspect=ratio;eye.updateProjectionMatrix();renderer.setSize(w,h,false);
+    eye.aspect=ratio;eye.updateProjectionMatrix();hall.resize(w,h);
     const half=Math.max(wide?7:10.9,(wide?10.7:6.7)/ratio);
     Object.assign(plan,{left:-half*ratio,right:half*ratio,bottom:-half,top:half});
     plan.position.set(wide?-4:0,32,wide?0:3);plan.up.set(wide?1:0,0,wide?0:-1);

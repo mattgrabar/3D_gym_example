@@ -119,10 +119,11 @@ function mirrorRegion(mirror,target){
   };
 }
 
-function wallMirror(scene,renderer){
-  const hdr=renderer.extensions.has('EXT_color_buffer_float')||renderer.extensions.has('EXT_color_buffer_half_float');
+function wallMirror(scene,renderer,hdr){
+  const gl=renderer.getContext();
+  const samples=mobile?null:gl.getInternalformatParameter(gl.RENDERBUFFER,hdr?gl.RGBA16F:gl.RGBA8,gl.SAMPLES);
   const mirror=new Reflector(new T.PlaneGeometry(18.55,2.62),{
-    textureWidth:1,textureHeight:1,multisample:mobile?0:2,color:0xf1f6f6,
+    textureWidth:1,textureHeight:1,multisample:samples?.some(n=>n>=2)?2:0,color:0xf1f6f6,
     shader:{
       ...Reflector.ReflectorShader,
       fragmentShader:`
@@ -159,15 +160,22 @@ function wallMirror(scene,renderer){
 export async function loadHall(canvas,equipment,modelBytes){
   const scene=new T.Scene();
   scene.background=new T.Color('#1a1e20');
-  const renderer=new T.WebGLRenderer({canvas,antialias:!mobile,powerPreference:'high-performance'});
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio,mobile?1.15:1.55));
+  const renderer=new T.WebGLRenderer({canvas,antialias:true,powerPreference:'high-performance'});
+  const hdr=renderer.extensions.has('EXT_color_buffer_float')||renderer.extensions.has('EXT_color_buffer_half_float');
+  function resize(w,h){
+    // Стабильная сетка пикселей при движении, в том числе на экранах с высоким DPR.
+    const budget=mobile?1080000:3686400;
+    const ratio=Math.min(window.devicePixelRatio,mobile?1.15:1.55,Math.sqrt(budget/(w*h)));
+    renderer.setDrawingBufferSize(w,h,ratio);
+  }
   renderer.toneMapping=T.ACESFilmicToneMapping;
   renderer.toneMappingExposure=1.055;
   renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFSoftShadowMap;
   renderer.shadowMap.autoUpdate=false;
   const loader=new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
-  const model=await loader.parseAsync(modelBytes,new URL('./assets/',import.meta.url).href);
-  const light=lightHall(scene,renderer,mobile);
+  const modelReady=loader.parseAsync(modelBytes,new URL('./assets/',import.meta.url).href);
+  const light=lightHall(scene,renderer,mobile,hdr);
+  const model=await modelReady;
   removeMirrorPanels(model.scene.getObjectByName('Architecture'));
   scene.add(model.scene);
   const room=new Map();
@@ -191,13 +199,13 @@ export async function loadHall(canvas,equipment,modelBytes){
     const m=o.material;
     o.receiveShadow=!m.transparent;
     if(!materials.has(m)){
-      finishMaterial(m,mobile,anisotropy,light.texture);
+      finishMaterial(m,mobile,anisotropy,scene.environment);
       materials.add(m);
     }
   });
   const arrange=batchCopies(scene,room);
   const roof=model.scene.getObjectByName('Ceiling'),garden=model.scene.getObjectByName('Garden');
-  const mirror=wallMirror(scene,renderer);
+  const mirror=wallMirror(scene,renderer,hdr);
   function inside(tour){
     // В прогулке геометрия неподвижна. При смене расстановки arrange
     // пересчитывает мировые матрицы, а на плане их снова обновляет Three.
@@ -208,16 +216,16 @@ export async function loadHall(canvas,equipment,modelBytes){
     scene.background.set(tour?'#c3d6e0':'#1a1e20');
   }
   renderer.shadowMap.needsUpdate=true;
-  return {renderer,scene,room,inside,dispose(){
+  return {renderer,scene,room,inside,resize,dispose(){
     mirror.dispose();
     const maps=new Set();
     scene.traverse(o=>{
       if(o.isInstancedMesh)o.dispose();
       o.shadow?.dispose();
-      if(o.material)for(const value of Object.values(o.material))if(value?.isTexture&&value!==light.texture)maps.add(value);
+      if(o.material)for(const value of Object.values(o.material))if(value?.isTexture&&value!==scene.environment)maps.add(value);
       o.geometry?.dispose();o.material?.dispose();
     });
     for(const map of maps)map.dispose();
-    light.dispose();renderer.dispose();
+    light?.dispose();renderer.dispose();
   }};
 }
