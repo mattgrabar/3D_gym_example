@@ -110,7 +110,7 @@ export async function createScene(canvas,{onChange,onSelect,onModeChange,onPause
   const outline=new T.Box3Helper(new T.Box3(),0xcdff59);
   outline.material.depthTest=false;outline.material.transparent=true;outline.visible=false;
   outline.renderOrder=10;scene.add(outline);
-  let mode='overview',edit=false,paused=false,selected=null,gesture=null;
+  let mode='overview',edit=false,paused=false,selected=null,gesture=null,hintsEnabled=true;
   let yaw=0,pitch=0,axisX=0,axisZ=0,gain=1,dirty=true,raf;
   const infoCard=createEquipmentCard(canvas,room,eye);
   const clamp=T.MathUtils.clamp;
@@ -316,11 +316,15 @@ export async function createScene(canvas,{onChange,onSelect,onModeChange,onPause
     }
     if(dirty){
       renderer.render(scene,mode==='overview'?plan:eye);
-      infoCard.update(mode==='tour'&&!edit&&!paused);dirty=false;
+      infoCard.update(hintsEnabled&&mode==='tour'&&!edit&&!paused);dirty=false;
     }
   }
   raf=requestAnimationFrame(loop);
   return {goTo,setMode,setLayout,select,setEditor,update,pause,
+    setEquipmentHints(enabled){
+      hintsEnabled=Boolean(enabled);dirty=true;
+      if(!hintsEnabled)infoCard.hide();
+    },
     setControls(x,z){
       // Палец в центре джойстика не должен сдвигать камеру.
       const length=Math.hypot(x,z),deadZone=.09;

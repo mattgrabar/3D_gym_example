@@ -373,6 +373,15 @@ async function start(){
     $('subtitle').textContent = 'Расставьте объекты на плане. Нажмите «Опубликовать изменения», чтобы обновить тур.';
     $('storageNote').textContent = store.mode==='local'?'Локальный деморежим: изменения видны только в этом браузере.':'Публикация обновляет расстановку для всех посетителей.';
   }
+  const hints=$('equipmentHints');
+  if(hints){
+    $('equipmentHintsLabel').hidden=admin;
+    try{hints.checked=localStorage.getItem('primeGym.equipmentHints')!=='off';}catch{}
+    hints.addEventListener('change',()=>{
+      scene?.setEquipmentHints?.(hints.checked);
+      try{localStorage.setItem('primeGym.equipmentHints',hints.checked?'on':'off');}catch{}
+    });
+  }
   const [{createScene,equipment,zones},modelBytes]=await Promise.all([import('./scene.js'),downloadModel()]);
   defaults = Object.fromEntries(equipment.map(({id,x,z,rotation=0}) => [id,{x,z,rotation}]));
   scene = await createScene($('scene'),{
@@ -384,6 +393,7 @@ async function start(){
     },
     modelBytes
   });
+  if(hints)scene.setEquipmentHints?.(hints.checked);
   $('progress').hidden=true;
   const panel=$('scene').closest('.viewport');
   $('expand').hidden=!(panel.requestFullscreen&&document.fullscreenEnabled);

@@ -141,6 +141,12 @@ async function check(browser,mobile,noHDR){
     const r=card.getBoundingClientRect(),v=canvas.getBoundingClientRect();
     expect(r.left>=v.left&&r.right<=v.right&&r.top>=v.top&&r.bottom<=v.bottom,'Карточка в пределах экрана при взгляде на неё');
     checkFixedAnchor(press);
+    api.setEquipmentHints(false);
+    expect(!card.classList.contains('visible'),'Выключатель сразу скрывает карточку');
+    frame(241);
+    expect(!card.classList.contains('visible'),'Карточка не появляется при выключенных подсказках');
+    api.setEquipmentHints(true);frame(242);
+    expect(card.classList.contains('visible')&&card.dataset.equipmentId===press.id,'Подсказки снова включаются на том же месте');
     aimCard([2.2,1.6,-1.4],[0,1.2,-1.13]);checkFixedAnchor(press);
     expect(getComputedStyle(card).pointerEvents==='none','Не перехватывает управление');
     api.pause(true);expect(!card.classList.contains('visible'),'Скрывается при паузе');
