@@ -119,6 +119,46 @@ function removeMirrorPanels(architecture){
   }
 }
 
+function repairEntrance(architecture){
+  const chrome=architecture.children.find(o=>o.material?.name.startsWith('Machined chrome'));
+  const steel=architecture.children.find(o=>o.material?.name.startsWith('Brushed stainless steel'));
+  const profile=architecture.children.find(o=>o.material?.name.startsWith('Satin graphite'));
+  if(!chrome||!steel||!profile)throw new Error('Entrance geometry is missing');
+  // The two pull bars were exported at x=-.25 and x=.89, but their brackets
+  // are already correctly installed at x=-.25 and x=.25.
+  const geometry=chrome.geometry,position=geometry.getAttribute('position');
+  for(let i=0;i<position.count;i++){
+    if(position.getX(i)>.5)position.setX(i,position.getX(i)-.64);
+  }
+  position.needsUpdate=true;
+  geometry.computeBoundingBox();geometry.computeBoundingSphere();
+  const doors=new T.Group();
+  doors.name='Aligned entrance doors';
+  const mounts=new T.CylinderGeometry(.029,.029,.016,12);
+  mounts.computeTangents();
+  for(const x of [-.25,.25]){
+    for(const y of [1.052,1.319]){
+      const mount=new T.Mesh(mounts,steel.material);
+      mount.rotation.x=Math.PI/2;
+      mount.position.set(x,y,10.017);
+      doors.add(mount);
+    }
+  }
+  // The fixed facade mullions remain in place; these thin profiles identify
+  // the two central leaves and fit exactly inside their glass openings.
+  const upright=new T.BoxGeometry(.026,2.78,.04);
+  const crossbar=new T.BoxGeometry(1.05,.026,.04);
+  upright.computeTangents();crossbar.computeTangents();
+  for(const x of [-.575,.575]){
+    for(const side of [-1,1]){
+      const rail=new T.Mesh(upright,profile.material);
+      rail.position.set(x+side*.515,1.5,10.029);doors.add(rail);
+      const bar=new T.Mesh(crossbar,profile.material);
+      bar.position.set(x,1.5+side*1.39,10.029);doors.add(bar);
+    }
+  }
+  architecture.add(doors);
+}
 // Отсекаем прямоугольник зеркала плоскостями камеры до деления на W.
 // Так и при взгляде вдоль стены не закрашиваем весь буфер отражения.
 function mirrorRegion(mirror,target){
@@ -222,6 +262,7 @@ export async function loadHall(canvas,equipment,modelBytes){
   const architecture=model.scene.getObjectByName('Architecture');
   const plasterMap=architecture.children.find(o=>o.material?.name.startsWith('Dark charcoal')).material.map;
   removeMirrorPanels(architecture);
+  repairEntrance(architecture);
   scene.add(model.scene);
   const room=new Map();
   const shadows=new Map();

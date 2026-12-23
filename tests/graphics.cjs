@@ -51,6 +51,15 @@ async function check(browser,mobile,noHDR){
     expect(stop.distanceTo(start)>.01&&stop.distanceTo(start)<.096,'Скачок после пропуска кадра');
     api.setControls(0,0);frame(176);
     expect(eye.position.equals(stop),'Инерция после остановки');
+    const architecture=world.getObjectByName('Architecture');
+    const bar=architecture.children.find(o=>o.material?.name.startsWith('Machined chrome'));
+    const pos=bar.geometry.getAttribute('position');
+    let rightMin=Infinity,rightMax=-Infinity;
+    for(let i=0;i<pos.count;i++)if(pos.getX(i)>0){
+      rightMin=Math.min(rightMin,pos.getX(i));rightMax=Math.max(rightMax,pos.getX(i));
+    }
+    expect(Math.abs((rightMin+rightMax)/2-.25)<1e-5,'Right entrance handle alignment');
+    expect(world.getObjectByName('Aligned entrance doors').children.length===12,'Door frame and mounts');
     const mirrors=world.children.filter(o=>o.isReflector);
     expect(mirrors.length===1,'Количество зеркал');
     const [mirror]=mirrors,virtual=mirror.camera,target=mirror.getRenderTarget();
