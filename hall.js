@@ -55,23 +55,55 @@ function batchCopies(scene,room){
   };
 }
 
+// Сплошная обшивка из досок с фасками. Стыки тоже закрыты дубом.
+// Смещаем участок текстуры для каждой доски, сохраняя волокна вдоль неё.
+function oakWall(material){
+  const positions=[],uv=[],colors=[],indices=[];
+  const count=75,width=12/count;
+  for(let i=0;i<count;i++){
+    const x=-6.05+i*width,u=(i*.618034)%1;
+    const profile=[[0,-9.879],[.004,-9.87],[width-.004,-9.87],[width,-9.879]];
+    for(let j=0;j<3;j++){
+      const start=positions.length/3;
+      for(const [offset,z] of [profile[j],profile[j+1]]){
+        positions.push(x+offset,0,z,x+offset,4.2,z);
+        const s=u+offset*.45;
+        const shade=(offset===0||offset===width) ? .18 : .87+.12*Math.sin(i*2.3);
+        colors.push(shade,shade,shade,shade,shade,shade);
+        uv.push(s,.99,s,.01);
+      }
+      indices.push(start,start+2,start+1,start+1,start+2,start+3);
+    }
+  }
+  const geometry=new T.BufferGeometry();
+  geometry.setAttribute('position',new T.Float32BufferAttribute(positions,3));
+  geometry.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
+  geometry.setAttribute('color',new T.Float32BufferAttribute(colors,3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  geometry.computeTangents();
+  const oak=material.clone();
+  oak.vertexColors=true;
+  return new T.Mesh(geometry,oak);
+}
+
 // В GLB стекло обеих стен объединено, как и стыки с рамами.
-// Оставляем отделку дальней стены и раму длинного зеркала у x=5.84.
+// Сохраняем раму и рейки у длинного зеркала на боковой стене.
 function removeMirrorPanels(architecture){
   for(const mesh of [...architecture.children]){
     const name=mesh.material?.name||'';
     if(name.startsWith('Silvered mirror')||name.startsWith('Matte black molded')){
       mesh.removeFromParent();
     }else if(name.startsWith('Blackened machined')||name.startsWith('Warm white oak')){
-      // За короткой подложкой уже есть стена со штукатуркой.
       const frame=name.startsWith('Blackened machined');
       const geometry=mesh.geometry,{index,attributes:{position}}=geometry;
       const kept=[];
       for(let i=0;i<index.count;i+=3){
         const a=index.getX(i);
-        if(frame?position.getX(a)>5.7:position.getZ(a)>-9.835)kept.push(a,index.getX(i+1),index.getX(i+2));
+        if(frame?position.getX(a)>5.7:position.getZ(a)>-9.65)kept.push(a,index.getX(i+1),index.getX(i+2));
       }
       geometry.setIndex(kept);
+      if(!frame)architecture.add(oakWall(mesh.material));
     }
   }
 }
