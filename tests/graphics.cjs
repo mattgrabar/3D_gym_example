@@ -1,0 +1,105 @@
+// Отдельная страница для проверки WebGL. Приложение и хранилище не запускаются.
+const {chromium}=require('playwright');
+const path=require('node:path');
+const assert=require('node:assert/strict');
+
+async function check(browser,mobile,noHDR){
+  const page=await browser.newPage({
+    viewport:mobile?{width:852,height:393}:{width:1064,height:606},
+    hasTouch:mobile,isMobile:mobile,deviceScaleFactor:mobile?2:1
+  });
+  const errors=[];
+  page.on('pageerror',error=>errors.push(error.message));
+  page.on('console',msg=>{if(msg.type()==='error')errors.push(msg.text());});
+  await page.route('**/*',route=>{
+    const url=new URL(route.request().url());
+    if(url.origin!=='http://localhost')return route.abort();
+    if(url.pathname==='/')return route.fulfill({contentType:'text/html',body:
+      '<meta name="viewport" content="width=device-width"><body style="margin:0"><canvas style="width:100vw;height:100vh"></canvas>'});
+    if(!/^\/(?:vendor\/|assets\/)?[\w.-]+\.(js|glb|json)$/.test(url.pathname))return route.abort();
+    return route.fulfill({path:path.join(__dirname,'..',url.pathname)});
+  });
+  await page.goto('http://localhost/');
+  await page.evaluate(async noHDR=>{
+    const expect=(ok,msg)=>{if(!ok)throw new Error(msg);};
+    const canvas=document.querySelector('canvas');
+    if(noHDR){
+      const proto=WebGL2RenderingContext.prototype,original=proto.getExtension;
+      proto.getExtension=function(name){
+        if(/^EXT_color_buffer_(half_)?float$/.test(name))return null;
+        return original.call(this,name);
+      };
+    }
+    const T=await import('./vendor/three.module.min.js');
+    const {createScene,equipment}=await import('./scene.js');
+    const modelBytes=await (await fetch('./assets/Gym.glb')).arrayBuffer();
+    const noop=()=>{};
+    let frame,world,renderer,eye;
+    // Управляем именно временем кадра, без зависимости от частоты монитора.
+    window.requestAnimationFrame=callback=>{frame=callback;return 1;};
+    T.Scene.prototype.onBeforeRender=function(r,s,c){
+      if(!r.getRenderTarget()&&c.isPerspectiveCamera){world=s;renderer=r;eye=c;}
+    };
+    const api=await createScene(canvas,{modelBytes,onChange:noop,onSelect:noop,onModeChange:noop,onPause:noop});
+    const layout=Object.fromEntries(equipment.map(o=>[o.id,o.web]));
+    api.setLayout(layout);api.goTo('strength');frame(0);
+    const start=eye.position.clone();
+    api.setControls(.025,-.02);frame(16);
+    expect(eye.position.equals(start),'Сдвиг при касании центра джойстика');
+    api.setControls(0,-1);frame(160);
+    const stop=eye.position.clone();
+    expect(stop.distanceTo(start)>.01&&stop.distanceTo(start)<.096,'Скачок после пропуска кадра');
+    api.setControls(0,0);frame(176);
+    expect(eye.position.equals(stop),'Инерция после остановки');
+    const mirrors=world.children.filter(o=>o.isReflector);
+    expect(mirrors.length===1,'Количество зеркал');
+    const [mirror]=mirrors,virtual=mirror.camera,target=mirror.getRenderTarget();
+    expect(mirror.geometry.parameters.width===18.55,'Размер зеркала');
+    if(noHDR)expect(target.texture.type===T.UnsignedByteType,'Нет запасного формата отражения');
+    const draw=()=>{renderer.render(world,eye);return canvas.toDataURL();};
+    for(const [x,y,z,yaw,pitch] of [
+      [-1.95,1.73,9.22,-.157,-.021],[1.95,1.6,.6,-Math.PI/2,-.08],
+      [2,1.66,-5.94,-2.25,-.033],[3.72,1.74,8.55,-.48,-.044],
+      [2.17,1.16,4.05,-.735,-.372],[-2.04,1.72,3.68,-.179,-.033]
+    ]){
+      eye.position.set(x,y,z);eye.rotation.set(pitch,yaw,0,'YXZ');
+      const image=draw(),reflected=eye.position.clone();
+      reflected.x=2*mirror.position.x-x;
+      expect(virtual.position.distanceTo(reflected)<1e-6,'Положение отражённой камеры');
+      const p=new T.Vector3(2.2,1.4,0),uv=p.clone().project(virtual);
+      p.x=2*mirror.position.x-p.x;p.project(eye);
+      expect(Math.hypot(uv.x+p.x,uv.y-p.y)<1e-5,'Проекция в отражении');
+      target.scissorTest=false;
+      expect(draw()===image,'Обрезанная область изменила изображение');
+      target.scissorTest=true;
+    }
+    const id='Adjustable dumbbell bench 01',pose={x:2,z:5,rotation:-.86};
+    function view(){
+      eye.position.set(1.95,1.6,.6);eye.rotation.set(-.08,-Math.PI/2,0,'YXZ');
+      return draw();
+    }
+    const before=view();
+    api.setEditor(true);frame(192);
+    expect(!mirror.visible&&api.select(id)===id,'Выбор на плане');
+    expect(api.update(id,pose),'Допустимая перестановка');
+    expect(!api.update(id,{...pose,x:7}),'Выход за стену');
+    api.setEditor(false);api.goTo('strength');frame(208);
+    expect(view()!==before,'Обновление сцены после перестановки');
+    api.setLayout(layout);frame(224);
+    expect(view()===before,'Восстановление расстановки, теней и отражения');
+    expect(renderer.getContext().getError()===0,'Ошибка WebGL');
+    api.dispose();
+  },noHDR);
+  assert.deepEqual(errors,[]);
+  await page.close();
+  console.log('Камера, отражение с 6 ракурсов, перестановка и возврат',mobile?'• сенсорный режим':'• ПК',noHDR?'• без HDR':'');
+}
+
+(async()=>{
+  const browser=await chromium.launch({executablePath:process.env.BROWSER_PATH||undefined});
+  try{
+    await check(browser,false,false);
+    await check(browser,true,false);
+    await check(browser,true,true);
+  }finally{await browser.close();}
+})().catch(error=>{console.error(error);process.exitCode=1;});
