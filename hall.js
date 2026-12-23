@@ -265,6 +265,23 @@ function repairEntrance(architecture){
     }
   }
   architecture.add(doors);
+  // The existing mullions end at x=+/-2.345 while the wall opening is
+  // +/-2.4. Cover each reveal through its full depth; overlap both edges.
+  const surround=new T.Group();
+  surround.name='Sealed entrance surround';
+  const jambGeometry=new T.BoxGeometry(.11,2.92,.30);
+  jambGeometry.computeTangents();
+  for(const x of [-2.37,2.37]){
+    const jamb=new T.Mesh(jambGeometry,profile.material);
+    jamb.position.set(x,1.46,10.03);surround.add(jamb);
+  }
+  // The underside of the original lower rail starts at y=.025.
+  // The threshold reaches the floor and overlaps the existing rail.
+  const sillGeometry=new T.BoxGeometry(4.8,.065,.27);
+  sillGeometry.computeTangents();
+  const sill=new T.Mesh(sillGeometry,profile.material);
+  sill.position.set(0,-.0025,10.03);surround.add(sill);
+  architecture.add(surround);
 }
 // Отсекаем прямоугольник зеркала плоскостями камеры до деления на W.
 // Так и при взгляде вдоль стены не закрашиваем весь буфер отражения.

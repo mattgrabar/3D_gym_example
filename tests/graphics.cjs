@@ -60,6 +60,12 @@ async function check(browser,mobile,noHDR){
     }
     expect(Math.abs((rightMin+rightMax)/2-.25)<1e-5,'Right entrance handle alignment');
     expect(world.getObjectByName('Aligned entrance doors').children.length===12,'Door frame and mounts');
+    const surround=world.getObjectByName('Sealed entrance surround');
+    expect(surround.children.length===3,'Two jambs and one threshold');
+    const bounds=surround.children.map(o=>new T.Box3().setFromObject(o));
+    expect(bounds[0].min.x<=-2.4&&bounds[0].max.x>=-2.345,'Left wall gap closed');
+    expect(bounds[1].min.x<=2.345&&bounds[1].max.x>=2.4,'Right wall gap closed');
+    expect(bounds[2].min.y<=0&&bounds[2].max.y>=.025,'Threshold gap closed');
     const garden=world.getObjectByName('Garden');
     const backdrop=world.getObjectByName('Continuous garden panorama');
     const ground=world.getObjectByName('Continuous exterior ground');
