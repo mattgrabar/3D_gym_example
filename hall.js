@@ -285,14 +285,13 @@ function repairEntrance(architecture){
 }
 // Отсекаем прямоугольник зеркала плоскостями камеры до деления на W.
 // Так и при взгляде вдоль стены не закрашиваем весь буфер отражения.
-function mirrorRegion(mirror,target){
+function mirrorRegion(mirror){
   const vp=new T.Matrix4(),frustum=new T.Frustum();
   const corners=[0,1,3,2].map(i=>new T.Vector3()
     .fromBufferAttribute(mirror.geometry.attributes.position,i).applyMatrix4(mirror.matrixWorld));
   // После отсечения выпуклого четырёхугольника шестью плоскостями не более 10 вершин.
   const points=()=>Array.from({length:10},()=>new T.Vector3());
   let input=points(),output=points();
-  target.scissorTest=true;
   return camera=>{
     vp.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
     frustum.setFromProjectionMatrix(vp);
@@ -309,36 +308,37 @@ function mirrorRegion(mirror,target){
       if(n<3)return false;
       const swap=input;input=output;output=swap;count=n;
     }
-    const w=target.width,h=target.height;
-    let left=w,right=0,bottom=h,top=0;
-    for(let i=0;i<count;i++){
-      const p=input[i].applyMatrix4(vp);
-      // У виртуальной камеры горизонтальная ось развёрнута.
-      const x=(1-p.x)*w*.5,y=(1+p.y)*h*.5;
-      left=Math.min(left,x);right=Math.max(right,x);
-      bottom=Math.min(bottom,y);top=Math.max(top,y);
-    }
-    // Запас для билинейной фильтрации и граничных сэмплов MSAA.
-    left=Math.max(0,Math.floor(left)-2);bottom=Math.max(0,Math.floor(bottom)-2);
-    right=Math.min(w,Math.ceil(right)+2);top=Math.min(h,Math.ceil(top)+2);
-    target.scissor.set(left,bottom,right-left,top-bottom);
+    // Отсекаем только полностью невидимое зеркало. Частичное
+    // обновление render target не используем: на некоторых GPU
+    // разрешение MSAA и scissor могут оставлять пиксели прошлого кадра.
     return true;
   };
 }
 
 function wallMirror(scene,renderer,hdr){
-  const gl=renderer.getContext();
-  const samples=mobile?null:gl.getInternalformatParameter(gl.RENDERBUFFER,hdr?gl.RGBA16F:gl.RGBA8,gl.SAMPLES);
+  // Одна плоскость, один полноценный отражённый кадр. Сглаживание
+  // основного канваса не меняем; в отражении устраняем спорный MSAA resolve.
   const mirror=new Reflector(new T.PlaneGeometry(18.55,2.62),{
-    textureWidth:1,textureHeight:1,multisample:samples?.some(n=>n>=2)?2:0,color:0xf1f6f6,
+    textureWidth:1,textureHeight:1,multisample:0,clipBias:.001,color:0xf1f6f6,
     shader:{
       ...Reflector.ReflectorShader,
+      uniforms:{...Reflector.ReflectorShader.uniforms,texelSize:{value:new T.Vector2(1,1)}},
       fragmentShader:`
         uniform vec3 color;
         uniform sampler2D tDiffuse;
+        uniform vec2 texelSize;
         varying vec4 vUv;
         void main(){
-          gl_FragColor=vec4(texture2DProj(tDiffuse,vUv).rgb*color,1.);
+          // У отражения есть небольшой субпиксельный фильтр, чтобы
+          // тонкие яркие линии и металлические блики не мерцали при движении.
+          vec2 uv=clamp(vUv.xy/max(vUv.w,.00001),texelSize*.5,1.-texelSize*.5);
+          vec2 d=texelSize*.45;
+          vec3 reflection=texture2D(tDiffuse,uv).rgb*.60;
+          reflection+=texture2D(tDiffuse,uv+vec2(d.x,d.y)).rgb*.10;
+          reflection+=texture2D(tDiffuse,uv+vec2(d.x,-d.y)).rgb*.10;
+          reflection+=texture2D(tDiffuse,uv+vec2(-d.x,d.y)).rgb*.10;
+          reflection+=texture2D(tDiffuse,uv-d).rgb*.10;
+          gl_FragColor=vec4(reflection*color,1.);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
         }`
@@ -347,16 +347,24 @@ function wallMirror(scene,renderer,hdr){
   mirror.position.set(5.8425,1.86,0);mirror.rotation.y=-Math.PI/2;
   const target=mirror.getRenderTarget();
   if(!hdr)target.texture.type=T.UnsignedByteType;
+  target.scissorTest=false;
+  target.texture.minFilter=target.texture.magFilter=T.LinearFilter;
   const size=new T.Vector2();
   const project=mirror.onBeforeRender;
   mirror.updateMatrixWorld();
-  const visible=mirrorRegion(mirror,target);
+  const visible=mirrorRegion(mirror);
   mirror.onBeforeRender=function(r,world,camera,...args){
     if(!camera.isPerspectiveCamera)return;
     r.getDrawingBufferSize(size);
     const scale=Math.min(1,(mobile?768:1440)/Math.max(size.x,size.y));
-    target.setSize(Math.max(1,Math.round(size.x*scale)),Math.max(1,Math.round(size.y*scale)));
     if(!visible(camera))return;
+    const w=Math.max(1,Math.round(size.x*scale)),h=Math.max(1,Math.round(size.y*scale));
+    if(w!==target.width||h!==target.height){
+      target.setSize(w,h);
+      mirror.material.uniforms.texelSize.value.set(1/w,1/h);
+    }
+    // Полная очистка и отрисовка текстуры для каждого видимого кадра.
+    target.scissorTest=false;
     mirror.camera.layers.mask=camera.layers.mask;
     project.call(this,r,world,camera,...args);
   };

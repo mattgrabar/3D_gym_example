@@ -137,6 +137,7 @@ class Reflector extends Mesh {
 			projectionMatrix.elements[ 6 ] = clipPlane.y;
 			projectionMatrix.elements[ 10 ] = clipPlane.z + 1.0 - clipBias;
 			projectionMatrix.elements[ 14 ] = clipPlane.w;
+			virtualCamera.projectionMatrixInverse.copy( projectionMatrix ).invert();
 
 			// Render
 			scope.visible = false;

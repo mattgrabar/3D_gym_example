@@ -90,11 +90,14 @@ async function check(browser,mobile,noHDR){
     const [mirror]=mirrors,virtual=mirror.camera,target=mirror.getRenderTarget();
     expect(mirror.geometry.parameters.width===18.55,'Размер зеркала');
     if(noHDR)expect(target.texture.type===T.UnsignedByteType,'Нет запасного формата отражения');
+    expect(target.samples===0&&!target.scissorTest,'Полный кадр отражения без частичного MSAA');
+    expect(mirror.material.uniforms.texelSize.value.distanceTo(new T.Vector2(1/target.width,1/target.height))<1e-8,'Субпиксельный фильтр соответствует текстуре');
     const draw=()=>{renderer.render(world,eye);return canvas.toDataURL();};
     for(const [x,y,z,yaw,pitch] of [
       [-1.95,1.73,9.22,-.157,-.021],[1.95,1.6,.6,-Math.PI/2,-.08],
       [2,1.66,-5.94,-2.25,-.033],[3.72,1.74,8.55,-.48,-.044],
-      [2.17,1.16,4.05,-.735,-.372],[-2.04,1.72,3.68,-.179,-.033]
+      [2.17,1.16,4.05,-.735,-.372],[-2.04,1.72,3.68,-.179,-.033],
+      [5.35,1.68,-3,-2.8,.04],[5.45,1.68,1,-.15,-.1]
     ]){
       eye.position.set(x,y,z);eye.rotation.set(pitch,yaw,0,'YXZ');
       const image=draw(),reflected=eye.position.clone();
@@ -103,9 +106,16 @@ async function check(browser,mobile,noHDR){
       const p=new T.Vector3(2.2,1.4,0),uv=p.clone().project(virtual);
       p.x=2*mirror.position.x-p.x;p.project(eye);
       expect(Math.hypot(uv.x+p.x,uv.y-p.y)<1e-5,'Проекция в отражении');
-      target.scissorTest=false;
-      expect(draw()===image,'Обрезанная область изменила изображение');
-      target.scissorTest=true;
+      // Даже если в текстуре были яркие пиксели прошлого кадра,
+      // новое отражение полностью перерисовывается.
+      renderer.setRenderTarget(target);
+      const prevColor=renderer.getClearColor(new T.Color()),prevAlpha=renderer.getClearAlpha();
+      renderer.setClearColor(0xff00ff,1);renderer.clear();
+      renderer.setClearColor(prevColor,prevAlpha);renderer.setRenderTarget(null);
+      expect(draw()===image,'В отражение попали остатки предыдущего кадра');
+      expect(!target.scissorTest,'Отражение частично обновляется');
+      const inverseCheck=new T.Matrix4().multiplyMatrices(virtual.projectionMatrix,virtual.projectionMatrixInverse);
+      expect(inverseCheck.elements.every((v,i)=>Math.abs(v-(i%5===0?1:0))<1e-6),'Обратная матрица отсечения зеркала');
     }
     const id='Adjustable dumbbell bench 01',pose={x:2,z:5,rotation:-.86};
     function view(){
