@@ -13,7 +13,7 @@ function batchCopies(scene,room){
   const copies=new Map();
   for(const {group} of room.values()){
     for(const mesh of group.children){
-      if(!mesh.isMesh||mesh.isInstancedMesh||mesh.material.transparent)continue;
+      if(!mesh.isMesh||mesh.instanceColor||mesh.material.transparent)continue;
       const key=mesh.geometry.uuid+mesh.material.uuid;
       if(!copies.has(key))copies.set(key,[]);
       copies.get(key).push(mesh);
@@ -23,20 +23,30 @@ function batchCopies(scene,room){
   for(const items of copies.values()){
     if(items.length<2)continue;
     const source=items[0];
-    const batch=new T.InstancedMesh(source.geometry,source.material,items.length);
+    const count=items.reduce((sum,m)=>sum+(m.isInstancedMesh?m.count:1),0);
+    const batch=new T.InstancedMesh(source.geometry,source.material,count);
     batch.castShadow=batch.receiveShadow=true;
     batch.layers.mask=source.layers.mask;
     scene.add(batch);
     batches.push({batch,items});
   }
+  const local=new T.Matrix4();
   return enabled=>{
     if(enabled)scene.updateMatrixWorld(true);
     for(const {batch,items} of batches){
       batch.visible=enabled;
-      items.forEach((o,i)=>{
+      let index=0;
+      for(const o of items){
         o.visible=!enabled;
-        if(enabled)batch.setMatrixAt(i,o.matrixWorld);
-      });
+        if(!enabled)continue;
+        if(o.isInstancedMesh){
+          // Повторяющиеся группы в GLB уже содержат наборы деталей.
+          for(let i=0;i<o.count;i++){
+            o.getMatrixAt(i,local);
+            batch.setMatrixAt(index++,local.premultiply(o.matrixWorld));
+          }
+        }else batch.setMatrixAt(index++,o.matrixWorld);
+      }
       if(enabled){
         batch.instanceMatrix.needsUpdate=true;
         batch.computeBoundingSphere();
@@ -66,6 +76,49 @@ function removeMirrorPanels(architecture){
   }
 }
 
+// Отсекаем прямоугольник зеркала плоскостями камеры до деления на W.
+// Так и при взгляде вдоль стены не закрашиваем весь буфер отражения.
+function mirrorRegion(mirror,target){
+  const vp=new T.Matrix4(),frustum=new T.Frustum();
+  const corners=[0,1,3,2].map(i=>new T.Vector3()
+    .fromBufferAttribute(mirror.geometry.attributes.position,i).applyMatrix4(mirror.matrixWorld));
+  // После отсечения выпуклого четырёхугольника шестью плоскостями не более 10 вершин.
+  const points=()=>Array.from({length:10},()=>new T.Vector3());
+  let input=points(),output=points();
+  target.scissorTest=true;
+  return camera=>{
+    vp.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
+    frustum.setFromProjectionMatrix(vp);
+    let count=corners.length;
+    for(let i=0;i<count;i++)input[i].copy(corners[i]);
+    for(const plane of frustum.planes){
+      let n=0,prev=input[count-1],a=plane.distanceToPoint(prev);
+      for(let i=0;i<count;i++){
+        const next=input[i],b=plane.distanceToPoint(next);
+        if((a<0)!==(b<0))output[n++].lerpVectors(prev,next,a/(a-b));
+        if(b>=0)output[n++].copy(next);
+        prev=next;a=b;
+      }
+      if(n<3)return false;
+      const swap=input;input=output;output=swap;count=n;
+    }
+    const w=target.width,h=target.height;
+    let left=w,right=0,bottom=h,top=0;
+    for(let i=0;i<count;i++){
+      const p=input[i].applyMatrix4(vp);
+      // У виртуальной камеры горизонтальная ось развёрнута.
+      const x=(1-p.x)*w*.5,y=(1+p.y)*h*.5;
+      left=Math.min(left,x);right=Math.max(right,x);
+      bottom=Math.min(bottom,y);top=Math.max(top,y);
+    }
+    // Запас для билинейной фильтрации и граничных сэмплов MSAA.
+    left=Math.max(0,Math.floor(left)-2);bottom=Math.max(0,Math.floor(bottom)-2);
+    right=Math.min(w,Math.ceil(right)+2);top=Math.min(h,Math.ceil(top)+2);
+    target.scissor.set(left,bottom,right-left,top-bottom);
+    return true;
+  };
+}
+
 function wallMirror(scene,renderer){
   const hdr=renderer.extensions.has('EXT_color_buffer_float')||renderer.extensions.has('EXT_color_buffer_half_float');
   const mirror=new Reflector(new T.PlaneGeometry(18.55,2.62),{
@@ -89,15 +142,13 @@ function wallMirror(scene,renderer){
   const size=new T.Vector2();
   const project=mirror.onBeforeRender;
   mirror.updateMatrixWorld();
-  const bounds=new T.Box3().setFromObject(mirror);
-  const frustum=new T.Frustum(),vp=new T.Matrix4();
+  const visible=mirrorRegion(mirror,target);
   mirror.onBeforeRender=function(r,world,camera,...args){
     if(!camera.isPerspectiveCamera)return;
-    vp.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
-    if(!frustum.setFromProjectionMatrix(vp).intersectsBox(bounds))return;
     r.getDrawingBufferSize(size);
     const scale=Math.min(1,(mobile?768:1440)/Math.max(size.x,size.y));
     target.setSize(Math.max(1,Math.round(size.x*scale)),Math.max(1,Math.round(size.y*scale)));
+    if(!visible(camera))return;
     mirror.camera.layers.mask=camera.layers.mask;
     project.call(this,r,world,camera,...args);
   };
@@ -148,6 +199,9 @@ export async function loadHall(canvas,equipment,modelBytes){
   const roof=model.scene.getObjectByName('Ceiling'),garden=model.scene.getObjectByName('Garden');
   const mirror=wallMirror(scene,renderer);
   function inside(tour){
+    // В прогулке геометрия неподвижна. При смене расстановки arrange
+    // пересчитывает мировые матрицы, а на плане их снова обновляет Three.
+    scene.matrixWorldAutoUpdate=!tour;
     arrange(tour);
     garden.visible=roof.visible=tour;
     mirror.visible=tour;
