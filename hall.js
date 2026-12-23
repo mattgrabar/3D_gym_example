@@ -55,30 +55,26 @@ function batchCopies(scene,room){
   };
 }
 
-// Сплошная обшивка из досок с фасками. Стыки тоже закрыты дубом.
-// Смещаем участок текстуры для каждой доски, сохраняя волокна вдоль неё.
-function oakWalls(material){
+// Единая плоскость для графита и дубовых полос. В цвете вершин храним
+// оттенок доски (R) и координату по её ширине (G) для сглаживания стыков.
+function wallPanels(material){
   const positions=[],uv=[],colors=[],indices=[];
   // Направление обхода задаёт нормаль внутрь зала. Все участки в одном меше.
   function strip(x,z,dx,dz,bottom=0,top=4.2){
     const length=Math.hypot(dx,dz),count=Math.round(length/.16);
     const width=length/count,tx=dx/length,tz=dz/length;
-    const profile=[[0,.009],[.004,0],[width-.004,0],[width,.009]];
     for(let i=0;i<count;i++){
       const u=(i*.618034)%1;
-      for(let j=0;j<3;j++){
-        const start=positions.length/3;
-        for(const [offset,depth] of [profile[j],profile[j+1]]){
-          const along=i*width+offset;
-          const px=x+tx*along+tz*depth,pz=z+tz*along-tx*depth;
-          positions.push(px,bottom,pz,px,top,pz);
-          const s=u+offset*.45;
-          const shade=(offset===0||offset===width) ? .18 : .87+.12*Math.sin(i*2.3);
-          colors.push(shade,shade,shade,shade,shade,shade);
-          uv.push(s,.99-.98*bottom/4.2,s,.99-.98*top/4.2);
-        }
-        indices.push(start,start+2,start+1,start+1,start+2,start+3);
+      const start=positions.length/3,shade=.87+.12*Math.sin(i*2.3);
+      for(let side=0;side<=1;side++){
+        const along=(i+side)*width;
+        const px=x+tx*along,pz=z+tz*along;
+        positions.push(px,bottom,pz,px,top,pz);
+        const s=u+side*width*.45;
+        colors.push(shade,side,0,shade,side,0);
+        uv.push(s,.99-.98*bottom/4.2,s,.99-.98*top/4.2);
       }
+      indices.push(start,start+2,start+1,start+1,start+2,start+3);
     }
   }
   strip(-6.05,-9.87,12,0);
@@ -110,7 +106,7 @@ function removeMirrorPanels(architecture){
       mesh.removeFromParent();
     }else if(name.startsWith('Warm white oak')){
       mesh.removeFromParent();
-      architecture.add(oakWalls(mesh.material));
+      architecture.add(wallPanels(mesh.material));
     }else if(name.startsWith('Blackened machined')){
       const geometry=mesh.geometry,{index,attributes:{position}}=geometry;
       const kept=[];
@@ -223,7 +219,9 @@ export async function loadHall(canvas,equipment,modelBytes){
   const modelReady=loader.parseAsync(modelBytes,new URL('./assets/',import.meta.url).href);
   const light=lightHall(scene,renderer,mobile,hdr);
   const model=await modelReady;
-  removeMirrorPanels(model.scene.getObjectByName('Architecture'));
+  const architecture=model.scene.getObjectByName('Architecture');
+  const plasterMap=architecture.children.find(o=>o.material?.name.startsWith('Dark charcoal')).material.map;
+  removeMirrorPanels(architecture);
   scene.add(model.scene);
   const room=new Map();
   const shadows=new Map();
@@ -246,7 +244,7 @@ export async function loadHall(canvas,equipment,modelBytes){
     const m=o.material;
     o.receiveShadow=!m.transparent;
     if(!materials.has(m)){
-      finishMaterial(m,mobile,anisotropy,scene.environment);
+      finishMaterial(m,mobile,anisotropy,scene.environment,plasterMap);
       materials.add(m);
     }
   });

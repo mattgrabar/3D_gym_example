@@ -106,6 +106,35 @@ function roomLight(shader){
     .replace('#include <lights_fragment_end>',roomIrradiance);
 }
 
+// Высота в метрах одинакова на всех стенах и в отражении. Световую
+// полосу и мягкий ореол рисуем вместе с отделкой, без прохода постобработки.
+function wallLight(shader,plasterMap){
+  roomLight(shader);
+  shader.uniforms.wallPlaster={value:plasterMap};
+  shader.fragmentShader='uniform sampler2D wallPlaster;\n'+shader.fragmentShader
+    .replace('#include <color_fragment>',`
+      float boardPixel = max(fwidth(vColor.g),.001);
+      float gap = abs(fract(vColor.g+.5)-.5);
+      float groove = clamp((.0125+.5*boardPixel-gap)/boardPixel,0.,min(1.,.025/boardPixel));
+      diffuseColor.rgb *= mix(vColor.r,.18,groove);
+      vec3 wallPos = cameraPosition - vViewPosition * mat3(viewMatrix);
+      vec2 wallUV = vec2(abs(wallPos.z)>9.85 ? wallPos.x : wallPos.z,wallPos.y);
+      float grain = texture2D(wallPlaster,wallUV*.43).r/.086;
+      vec3 graphite = vec3(.046,.053,.064)*mix(1.,grain,.32);
+      float seam = wallPos.y-3.05;
+      float pixel = max(fwidth(wallPos.y),.001);
+      float wallEdge = max(.0065,pixel*.5);
+      float oak = smoothstep(-wallEdge,wallEdge,max(seam,.54-wallPos.y));
+      diffuseColor.rgb = mix(graphite,diffuseColor.rgb*.55,oak);`)
+    .replace('#include <opaque_fragment>',`
+      // Покрытие пикселя тонкой лентой при удалении и взгляде под углом.
+      float h = abs(seam);
+      float width = max(pixel,.013);
+      float coverage = clamp((.0185+.5*width-h)/width,0.,min(1.,.037/width));
+      outgoingLight += vec3(1.,.62,.285)*(2.2*coverage+.35*exp(-h*8.));
+      #include <opaque_fragment>`);
+}
+
 const finishes=[
   // Оттенок, множители шероховатости и нормалей, интенсивность отражений.
   ['Satin graphite',0xedeeef,1.15,.5,1.02],
@@ -121,7 +150,7 @@ const finishes=[
   ['Olive green',0xe0e9db,1.08,.63,.68]
 ];
 
-export function finishMaterial(m,mobile,anisotropy,environment){
+export function finishMaterial(m,mobile,anisotropy,environment,plasterMap){
   if(m.map)m.map.anisotropy=Math.min(mobile?2:6,anisotropy);
   if(m.emissiveMap)m.emissiveMap.anisotropy=Math.min(mobile?2:4,anisotropy);
   if(/^(Dense black|Warm white oak|Textured black running|Olive green)/.test(m.name)){
@@ -147,7 +176,7 @@ export function finishMaterial(m,mobile,anisotropy,environment){
       map.wrapS=map.wrapT=T.MirroredRepeatWrapping;
     }
   }
-  m.onBeforeCompile=roomLight;
+  m.onBeforeCompile=m.name.startsWith('Warm white oak') ? shader=>wallLight(shader,plasterMap) : roomLight;
   const spec=finishes.find(([key])=>m.name.startsWith(key));
   if(!spec)return;
   const [,tint,roughness,detail,reflection]=spec;
