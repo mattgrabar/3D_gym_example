@@ -52,3 +52,22 @@ footer a:hover{color:var(--fg)}
 #copyMode{margin-block:12px;padding:12px;border:1px solid var(--line);border-radius:8px}
 #copyMode h3{margin:0 0 6px}
 #copySource{overflow-wrap:anywhere}
+
+/* Информация о ближайшем тренажёре привязана к его положению в сцене. */
+.equipment-card{position:absolute;inset:0 auto auto 0;width:min(256px,calc(100% - 16px));z-index:2;
+  padding:12px 14px;background:rgba(26,30,32,.96);border:1px solid #cdff5990;border-radius:11px;
+  color:var(--fg);box-shadow:0 5px 18px #0006;pointer-events:none;opacity:0;visibility:hidden;
+  transition:opacity .18s ease,visibility .18s;overflow-wrap:anywhere}
+.equipment-card.visible{opacity:1;visibility:visible}
+.equipment-card-kicker{font-size:9px;font-weight:800;letter-spacing:1.5px;color:var(--accent);margin-bottom:4px}
+.equipment-card-title{display:block;font-size:16px;font-weight:800;line-height:1.2;margin-bottom:7px}
+.equipment-card dl{margin:0;display:grid;gap:5px;font-size:12px;line-height:1.25}
+.equipment-card dl div{display:grid;grid-template-columns:auto 1fr;gap:6px;align-items:baseline}
+.equipment-card dt{color:var(--muted);font-size:11px}
+.equipment-card dd{margin:0;text-align:left;color:var(--fg)}
+@media(any-pointer:coarse),(max-width:520px){
+  .equipment-card{width:min(224px,calc(100% - 16px));padding:9px 11px}
+  .equipment-card-title{font-size:14px;margin-bottom:5px}.equipment-card dl{font-size:11px;gap:4px}
+  .equipment-card dt{font-size:10px}
+}
+@media(prefers-reduced-motion:reduce){.equipment-card{transition:none}}

@@ -15,8 +15,8 @@ async function check(browser,mobile,noHDR){
     const url=new URL(route.request().url());
     if(url.origin!=='http://localhost')return route.abort();
     if(url.pathname==='/')return route.fulfill({contentType:'text/html',body:
-      '<meta name="viewport" content="width=device-width"><body style="margin:0"><canvas style="width:100vw;height:100vh"></canvas>'});
-    if(!/^\/(?:vendor\/|assets\/)?[\w.-]+\.(js|glb|json)$/.test(url.pathname))return route.abort();
+      '<meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/style.css"><body style="margin:0"><section class="viewport" style="height:100vh"><canvas></canvas></section>'});
+    if(!/^\/(?:vendor\/|assets\/)?[\w.-]+\.(js|glb|json|css)$/.test(url.pathname))return route.abort();
     return route.fulfill({path:path.join(__dirname,'..',url.pathname)});
   });
   await page.goto('http://localhost/');
@@ -31,7 +31,7 @@ async function check(browser,mobile,noHDR){
       };
     }
     const T=await import('./vendor/three.module.min.js');
-    const {createScene,equipment}=await import('./scene.js');
+    const {createScene,equipment,getEquipmentInfo}=await import('./scene.js');
     const modelBytes=await (await fetch('./assets/Gym.glb')).arrayBuffer();
     const noop=()=>{};
     let frame,world,renderer,eye;
@@ -115,8 +115,32 @@ async function check(browser,mobile,noHDR){
     expect(view()!==before,'Обновление сцены после перестановки');
     api.setLayout(layout);frame(224);
     expect(view()===before,'Восстановление расстановки, теней и отражения');
+    // Карточки привязаны к реальной модели, а не к исходным координатам.
+    const card=document.querySelector('.equipment-card');
+    expect(equipment.every(o=>Object.values(getEquipmentInfo(o.id)||{}).length===4),'Описание каждого из 17 объектов');
+    expect(!card.querySelector('button'),'Нет кнопки инструкции');
+    function aimCard(pose,target){
+      eye.position.set(...pose);eye.lookAt(...target);api.pause(false);frame(240);
+    }
+    aimCard([1.95,1.6,-1.13],[0,1.2,-1.13]);
+    expect(card.classList.contains('visible')&&card.dataset.equipmentId==='45 degree leg press','Карточка жима ногами');
+    expect(card.querySelector('strong').textContent==='Жим ногами'&&card.querySelectorAll('dd').length===3,'Название и три поля');
+    const r=card.getBoundingClientRect(),v=canvas.getBoundingClientRect();
+    expect(r.left>=v.left&&r.right<=v.right&&r.top>=v.top&&r.bottom<=v.bottom,'Карточка в пределах экрана');
+    expect(getComputedStyle(card).pointerEvents==='none','Не перехватывает управление');
+    api.pause(true);expect(!card.classList.contains('visible'),'Скрывается при паузе');
+    aimCard([1.95,1.6,-1.13],[9,1.6,-1.13]);
+    expect(card.dataset.equipmentId!=='45 degree leg press'||!card.classList.contains('visible'),'Нет карточки позади камеры');
+    aimCard([-1.5,1.6,9],[0,1.2,6.35]);
+    expect(!card.classList.contains('visible'),'Нет карточки вдали от оборудования');
+    api.setEditor(true);frame(256);expect(!card.classList.contains('visible'),'Нет карточек на плане редактора');
+    expect(api.update(id,pose),'Перестановка скамьи для проверки карточки');
+    api.setEditor(false);api.goTo('strength');frame(272);
+    aimCard([2.1,1.6,5.85],[2,.55,5]);
+    expect(card.classList.contains('visible')&&card.dataset.equipmentId===id,'Карточка следует за переставленной скамьёй');
+    api.setMode('overview');frame(288);expect(!card.classList.contains('visible'),'Нет карточек на общем плане');
     expect(renderer.getContext().getError()===0,'Ошибка WebGL');
-    api.dispose();
+    api.dispose();expect(!card.isConnected,'Карточка удалена при закрытии сцены');
   },noHDR);
   assert.deepEqual(errors,[]);
   await page.close();

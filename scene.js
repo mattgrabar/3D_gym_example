@@ -15,6 +15,91 @@ export const zones=[
   ['cardio','У окон',3],['racks','У дальней стены',11],['turf','Вдоль зеркала',12]
 ].map(([id,name,n])=>({id,name,view:data.cameras[n-1]}));
 
+// Справочная информация по типам оборудования, а не по порядку моделей.
+const machineInfo=[
+  [/^45 degree leg press$/, 'Жим ногами', 'Квадрицепсы, ягодицы', 'Силовая тренировка ног', 'Любой'],
+  [/^Adjustable dumbbell bench /, 'Регулируемая скамья', 'Грудь, плечи, трицепсы', 'Упражнения с гантелями', 'Любой'],
+  [/^Dual pulley cable crossover$/, 'Кроссовер', 'Грудь, спина, руки', 'Упражнения на блоках', 'Любой'],
+  [/^Lat pulldown$/, 'Верхняя тяга', 'Широчайшие мышцы спины, бицепсы', 'Укрепление спины', 'Любой'],
+  [/dumbbell rack/i, 'Стойка с гантелями', 'Руки, плечи, грудь, спина, ноги', 'Тренировка со свободными весами', 'Любой'],
+  [/^Medicine ball storage /, 'Медболы', 'Мышцы корпуса, плечи, ноги', 'Функциональная тренировка', 'Любой'],
+  [/^Power squat rack /, 'Силовая рама', 'Ноги, ягодицы, мышцы корпуса', 'Приседания и упражнения со штангой', 'С опытом или тренером'],
+  [/^Seated chest press$/, 'Жим от груди', 'Грудные мышцы, трицепсы, передние дельты', 'Силовая тренировка груди', 'Любой'],
+  [/^Treadmill /, 'Беговая дорожка', 'Мышцы ног, ягодицы', 'Кардио и выносливость', 'Любой']
+];
+export function getEquipmentInfo(id){
+  const match=machineInfo.find(([pattern])=>pattern.test(id));
+  if(!match)return null;
+  const [,name,muscles,purpose,level]=match;
+  return {name,muscles,purpose,level};
+}
+
+// Одна HTML-карточка поверх канваса: без новых 3D-текстур,
+// перехвата касаний, запросов к серверу или изменений расстановки.
+function createEquipmentCard(canvas,room,eye){
+  const panel=canvas.parentElement,card=document.createElement('div');
+  card.className='equipment-card';
+  card.setAttribute('aria-hidden','true');
+  card.innerHTML='<div class="equipment-card-kicker">ТРЕНАЖЁР</div><strong class="equipment-card-title"></strong><dl><div><dt>Мышцы</dt><dd></dd></div><div><dt>Назначение</dt><dd></dd></div><div><dt>Уровень</dt><dd></dd></div></dl>';
+  panel.append(card);
+  const title=card.querySelector('strong'),values=card.querySelectorAll('dd');
+  const focus=new T.Vector3(),projected=new T.Vector3(),anchor=new T.Vector3(),forward=new T.Vector3();
+  const items=[...room].map(([id,o])=>({id,o,info:getEquipmentInfo(id)})).filter(a=>a.info);
+  let active=null;
+  function hide(){
+    active=null;card.classList.remove('visible');card.setAttribute('aria-hidden','true');
+  }
+  function update(enabled){
+    if(!enabled||!canvas.clientWidth||!canvas.clientHeight){hide();return;}
+    eye.updateMatrixWorld();
+    eye.getWorldDirection(forward);
+    let best=null,bestScore=Infinity;
+    for(const item of items){
+      const {o,id}=item,{box:b}=o;
+      const dx=eye.position.x-b.x,dz=eye.position.z-b.z;
+      const u=b.c*dx-b.s*dz,v=b.s*dx+b.c*dz;
+      const distance=Math.hypot(Math.max(0,Math.abs(u)-b.w),Math.max(0,Math.abs(v)-b.d));
+      if(distance>(active===id?2.15:1.9))continue;
+      // Длинная стойка с гантелями привязывается к ближайшему её участку.
+      const lu=b.w>2?T.MathUtils.clamp(u,-b.w+.3,b.w-.3):0;
+      const lv=b.d>2?T.MathUtils.clamp(v,-b.d+.3,b.d-.3):0;
+      const x=b.x+b.c*lu+b.s*lv,z=b.z-b.s*lu+b.c*lv;
+      const top=o.item.bbox_local_m[1][2];
+      focus.set(x,Math.min(eye.position.y,top*.75),z);
+      if(projected.copy(focus).sub(eye.position).dot(forward)<=0)continue;
+      projected.copy(focus).project(eye);
+      if(Math.abs(projected.x)>.92||Math.abs(projected.y)>1.05)continue;
+      const score=distance+Math.abs(projected.x)*.35+(active===id?-.16:0);
+      if(score<bestScore){bestScore=score;best=item;anchor.set(x,top+.14,z);}
+    }
+    if(!best){hide();return;}
+    if(active!==best.id){
+      active=best.id;title.textContent=best.info.name;
+      [values[0].textContent,values[1].textContent,values[2].textContent]=[best.info.muscles,best.info.purpose,best.info.level];
+      card.dataset.equipmentId=active;
+    }
+    anchor.project(eye);
+    const w=canvas.clientWidth,h=canvas.clientHeight,cw=card.offsetWidth,ch=card.offsetHeight;
+    const hud=panel.querySelector('.scene-top'),rotate=panel.querySelector('#rotate');
+    const safeTop=Math.max(10,hud?hud.offsetTop+hud.offsetHeight+8:10,
+      rotate&&rotate.offsetHeight?rotate.offsetTop+rotate.offsetHeight+6:10);
+    const maxLeft=Math.max(8,w-cw-8);
+    let left=T.MathUtils.clamp((anchor.x+1)*w/2-cw/2,8,maxLeft);
+    let top=T.MathUtils.clamp((1-anchor.y)*h/2-ch-10,safeTop,Math.max(safeTop,h-ch-12));
+    // Не закрываем джойстик и подсказку по управлению, если есть место.
+    for(const control of [panel.querySelector('#stick'),panel.querySelector('#sceneHint')]){
+      if(!control?.offsetHeight)continue;
+      const x=control.offsetLeft,y=control.offsetTop,right=x+control.offsetWidth,bottom=y+control.offsetHeight;
+      if(left>=right+6||left+cw<=x-6||top>=bottom+6||top+ch<=y-6)continue;
+      if(y-ch-6>=safeTop)top=y-ch-6;
+      else if(right+6<=maxLeft)left=right+6;
+    }
+    card.style.transform='translate3d('+Math.round(left)+'px,'+Math.round(top)+'px,0)';
+    card.classList.add('visible');card.setAttribute('aria-hidden','false');
+  }
+  return {update,hide,dispose(){card.remove();}};
+}
+
 export async function createScene(canvas,{onChange,onSelect,onModeChange,onPause,modelBytes,onHint}){
   const hall=await loadHall(canvas,equipment,modelBytes);
   const {scene,room,renderer}=hall;
@@ -27,6 +112,7 @@ export async function createScene(canvas,{onChange,onSelect,onModeChange,onPause
   outline.renderOrder=10;scene.add(outline);
   let mode='overview',edit=false,paused=false,selected=null,gesture=null;
   let yaw=0,pitch=0,axisX=0,axisZ=0,gain=1,dirty=true,raf;
+  const infoCard=createEquipmentCard(canvas,room,eye);
   const clamp=T.MathUtils.clamp;
   const keys=new Set(),ray=new T.Raycaster(),ndc=new T.Vector2(),point=new T.Vector3();
   ray.layers.enable(1);
@@ -41,12 +127,12 @@ export async function createScene(canvas,{onChange,onSelect,onModeChange,onPause
     keys.clear();axisX=axisZ=0;gesture=null;previous=null;resetMouse();
   }
   function pause(flag){
-    paused=flag;stop();onPause(flag);
+    paused=flag;stop();dirty=true;if(flag)infoCard.hide();onPause(flag);
     if(flag && document.pointerLockElement===canvas)document.exitPointerLock();
     if(!flag)canvas.focus({preventScroll:true});
   }
   function configure(m){
-    stop();mode=m;hall.inside(m==='tour');dirty=true;
+    stop();mode=m;infoCard.hide();hall.inside(m==='tour');dirty=true;
     if(document.pointerLockElement===canvas&&m==='overview')document.exitPointerLock();
     if(paused)pause(false);
     onModeChange(m);
@@ -228,7 +314,10 @@ export async function createScene(canvas,{onChange,onSelect,onModeChange,onPause
         if(p.x!==startX||p.z!==startZ)dirty=true;
       }
     }
-    if(dirty){renderer.render(scene,mode==='overview'?plan:eye);dirty=false;}
+    if(dirty){
+      renderer.render(scene,mode==='overview'?plan:eye);
+      infoCard.update(mode==='tour'&&!edit&&!paused);dirty=false;
+    }
   }
   raf=requestAnimationFrame(loop);
   return {goTo,setMode,setLayout,select,setEditor,update,pause,
@@ -239,6 +328,6 @@ export async function createScene(canvas,{onChange,onSelect,onModeChange,onPause
       axisX=x*scale;axisZ=z*scale;
     },
     sensitivity(n){gain=n;},
-    dispose(){cancelAnimationFrame(raf);events.abort();observer.disconnect();hall.dispose();}
+    dispose(){cancelAnimationFrame(raf);events.abort();observer.disconnect();infoCard.dispose();hall.dispose();}
   };
 }
