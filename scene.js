@@ -18,7 +18,7 @@ export const zones=[
 export async function createScene(canvas,{onChange,onSelect,onModeChange,onPause,modelBytes,onHint}){
   const hall=await loadHall(canvas,equipment,modelBytes);
   const {scene,room,renderer}=hall;
-  const eye=new T.PerspectiveCamera(67,1,.032,115);
+  const eye=new T.PerspectiveCamera(67,1,.065,80);
   const plan=new T.OrthographicCamera(-1,1,1,-1,.1,65);
   eye.layers.enable(1);
   plan.layers.enable(1);
@@ -36,7 +36,10 @@ export async function createScene(canvas,{onChange,onSelect,onModeChange,onPause
   function orient(){eye.rotation.set(pitch,yaw,0,'YXZ');dirty=true;}
   let mouseReady=false,lastMouseX=0,lastMouseY=0;
   function resetMouse(){mouseReady=false;}
-  function stop(){keys.clear();axisX=axisZ=0;gesture=null;resetMouse();}
+  let previous=null;
+  function stop(){
+    keys.clear();axisX=axisZ=0;gesture=null;previous=null;resetMouse();
+  }
   function pause(flag){
     paused=flag;stop();onPause(flag);
     if(flag && document.pointerLockElement===canvas)document.exitPointerLock();
@@ -184,6 +187,7 @@ export async function createScene(canvas,{onChange,onSelect,onModeChange,onPause
     if(!document.pointerLockElement&&!paused&&mode==='tour')pause(true);
   });
   listen(window,'blur',stop);
+  listen(document,'visibilitychange',stop);
   listen(window,'keydown',e=>{
     if(mode!=='tour')return;
     if(e.code==='Escape'&&!e.repeat){pause(!paused);return;}
@@ -196,6 +200,8 @@ export async function createScene(canvas,{onChange,onSelect,onModeChange,onPause
   function resize(){
     const w=canvas.clientWidth,h=canvas.clientHeight;if(!w||!h)return;
     const ratio=w/h,wide=ratio>1.18;
+    // На широком экране ограничиваем растяжение по краям при повороте.
+    eye.fov=Math.min(67,T.MathUtils.radToDeg(2*Math.atan(Math.tan(T.MathUtils.degToRad(50))/ratio)));
     eye.aspect=ratio;eye.updateProjectionMatrix();renderer.setSize(w,h,false);
     const half=Math.max(wide?7:10.9,(wide?10.7:6.7)/ratio);
     Object.assign(plan,{left:-half*ratio,right:half*ratio,bottom:-half,top:half});
@@ -203,29 +209,35 @@ export async function createScene(canvas,{onChange,onSelect,onModeChange,onPause
     plan.lookAt(0,0,0);plan.updateProjectionMatrix();plan.updateMatrixWorld();dirty=true;
   }
   const observer=new ResizeObserver(resize);observer.observe(canvas);resize();hall.inside(false);
-  let previous=0;
   function loop(now){
     raf=requestAnimationFrame(loop);
-    const elapsed=Math.min(.09,(now-previous)/1000);previous=now;
+    // После потери фокуса или долгого кадра не отыгрываем пропущенный путь.
+    const elapsed=previous===null?0:clamp((now-previous)/1000,0,1/30);
+    previous=now;
     if(!paused&&mode==='tour'){
       const x=axisX+Number(keys.has('KeyD')||keys.has('ArrowRight'))-Number(keys.has('KeyA')||keys.has('ArrowLeft'));
       const z=axisZ+Number(keys.has('KeyS')||keys.has('ArrowDown'))-Number(keys.has('KeyW')||keys.has('ArrowUp'));
       if(x||z){
         const p=eye.position,step=elapsed*2.85/Math.max(1,Math.hypot(x,z));
         const dx=(Math.cos(yaw)*x+Math.sin(yaw)*z)*step,dz=(-Math.sin(yaw)*x+Math.cos(yaw)*z)*step;
-        const n=Math.max(1,Math.ceil(step/.065));
+        const n=Math.max(1,Math.ceil(step/.065)),startX=p.x,startZ=p.z;
         for(let i=0;i<n;i++){
           if(walkable(room,p.x+dx/n,p.z))p.x+=dx/n;
           if(walkable(room,p.x,p.z+dz/n))p.z+=dz/n;
         }
-        dirty=true;
+        if(p.x!==startX||p.z!==startZ)dirty=true;
       }
     }
     if(dirty){renderer.render(scene,mode==='overview'?plan:eye);dirty=false;}
   }
   raf=requestAnimationFrame(loop);
   return {goTo,setMode,setLayout,select,setEditor,update,pause,
-    setControls(x,z){axisX=x;axisZ=z;},
+    setControls(x,z){
+      // Палец в центре джойстика не должен сдвигать камеру.
+      const length=Math.hypot(x,z),deadZone=.09;
+      const scale=length>deadZone?(Math.min(1,length)-deadZone)/((1-deadZone)*length):0;
+      axisX=x*scale;axisZ=z*scale;
+    },
     sensitivity(n){gain=n;},
     dispose(){cancelAnimationFrame(raf);events.abort();observer.disconnect();hall.dispose();}
   };
