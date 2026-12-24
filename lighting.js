@@ -231,16 +231,28 @@ export function contactShadow(group,local){
   const nx=Math.ceil(w*64),ny=Math.ceil(d*64);
   const pixels=new Uint8Array(4*nx*ny);
   const pads=group.userData.pads||[];
+  // Расстояние до прямоугольной опоры раскладывается по осям.
+  // Считаем его один раз для каждой строки и колонки, сохраняя исходную маску.
+  function axis(count,size,center,radius,offset){
+    const falloff=new Float64Array(count),distance=new Float64Array(count*pads.length);
+    for(let i=0;i<count;i++){
+      const x=((i+.5)/count-.5)*size;
+      falloff[i]=(x/radius)**4;
+      for(let k=0;k<pads.length;k++){
+        const pad=pads[k];
+        const delta=Math.max(0,Math.abs(x+center-pad[offset])-pad[offset+2]/2);
+        distance[i*pads.length+k]=delta*delta;
+      }
+    }
+    return {falloff,distance};
+  }
+  const x=axis(nx,w,local.x,local.w,0),z=axis(ny,d,local.z,local.d,1);
   for(let j=0;j<ny;j++){
-    const z=((j+.5)/ny-.5)*d;
     for(let i=0;i<nx;i++){
-      const x=((i+.5)/nx-.5)*w;
-      const broad=Math.exp(-2.1*((x/local.w)**4+(z/local.d)**4));
+      const broad=Math.exp(-2.1*(x.falloff[i]+z.falloff[j]));
       let closest=Infinity;
-      for(const [px,pz,sx,sz] of pads){
-        const u=Math.max(0,Math.abs(x+local.x-px)-sx/2);
-        const v=Math.max(0,Math.abs(z+local.z-pz)-sz/2);
-        closest=Math.min(closest,u*u+v*v);
+      for(let k=0;k<pads.length;k++){
+        closest=Math.min(closest,x.distance[i*pads.length+k]+z.distance[j*pads.length+k]);
       }
       const contact=.51*Math.exp(-closest*220)+.25*Math.exp(-closest*17);
       pixels[4*(j*nx+i)+3]=Math.round(255*Math.min(.83,contact+.29*broad));
