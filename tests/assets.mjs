@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { MeshoptDecoder } from '../vendor/meshopt_decoder.module.js';
@@ -28,9 +29,16 @@ for(const item of equipment){
   assert(Math.abs(2*Math.atan2(n.rotation[1],n.rotation[3])-item.web.rotation)<1e-6);
 }
 const readView=v=>bin.subarray(v.byteOffset,v.byteOffset+v.byteLength);
-for(const image of doc.images){
+const images=new Set();
+for(const [index,image] of doc.images.entries()){
   const bytes=readView(doc.bufferViews[image.bufferView]);
+  const digest=createHash('sha256').update(bytes).digest('hex');
+  assert(!images.has(digest),'Повтор текстуры '+image.name);
+  images.add(digest);
+  const texture=doc.textures.find(t=>(t.extensions?.EXT_texture_webp?.source??t.source)===index);
+  assert(texture,'Нет ссылки на '+image.name);
   if(image.mimeType==='image/webp'){
+    assert.equal(texture.extensions?.EXT_texture_webp?.source,index);
     assert.equal(bytes.toString('ascii',0,4),'RIFF');
     assert.equal(bytes.toString('ascii',8,12),'WEBP');
   }else{
@@ -38,6 +46,10 @@ for(const image of doc.images){
     assert.equal(bytes.readUInt16BE(),image.mimeType==='image/jpeg'?0xffd8:0x8950);
   }
 }
+const garden=doc.materials.find(m=>m.name.startsWith('Exterior garden')).emissiveTexture.index;
+const photo=doc.images[doc.textures[garden].extensions.EXT_texture_webp.source];
+assert.equal(createHash('sha256').update(readView(doc.bufferViews[photo.bufferView])).digest('hex'),
+  'e8947e3d21e4b64a2b27a1f288f1639235f2b62c4259f2fc62ec58038023c121','Исходная панорама');
 await MeshoptDecoder.ready;
 let compressed=0;
 for(const v of doc.bufferViews){
