@@ -90,6 +90,12 @@ async function check(browser,mobile,noHDR){
     const [mirror]=mirrors,virtual=mirror.camera,target=mirror.getRenderTarget();
     expect(mirror.geometry.parameters.width===18.55,'Размер зеркала');
     if(noHDR)expect(target.texture.type===T.UnsignedByteType,'Нет запасного формата отражения');
+    const resolution=renderer.getDrawingBufferSize(new T.Vector2());
+    const limit=navigator.maxTouchPoints>0?768:1440;
+    const scale=Math.min(1,limit/Math.max(resolution.x,resolution.y));
+    expect(target.width===Math.round(resolution.x*scale)&&target.height===Math.round(resolution.y*scale),'Сохранено разрешение отражения');
+    const sun=world.children.find(o=>o.isDirectionalLight);
+    expect(sun.shadow.mapSize.x===(navigator.maxTouchPoints>0?1024:2048),'Сохранено разрешение теней');
     expect(target.samples===0&&!target.scissorTest,'Полный кадр отражения без частичного MSAA');
     expect(mirror.material.uniforms.texelSize.value.distanceTo(new T.Vector2(1/target.width,1/target.height))<1e-8,'Субпиксельный фильтр соответствует текстуре');
     const draw=()=>{renderer.render(world,eye);return canvas.toDataURL();};
@@ -181,7 +187,7 @@ async function check(browser,mobile,noHDR){
   },noHDR);
   assert.deepEqual(errors,[]);
   await page.close();
-  console.log('Камера, отражение с 6 ракурсов, перестановка и возврат',mobile?'• сенсорный режим':'• ПК',noHDR?'• без HDR':'');
+  console.log('Камера, отражение с 8 ракурсов, перестановка и возврат',mobile?'• эмуляция касаний':'• ПК',noHDR?'• без HDR':'');
 }
 
 (async()=>{

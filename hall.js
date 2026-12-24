@@ -435,7 +435,15 @@ export async function loadHall(canvas,equipment,modelBytes){
     scene.background.set(tour?'#c3d6e0':'#1a1e20');
   }
   renderer.shadowMap.needsUpdate=true;
-  return {renderer,scene,room,inside,resize,dispose(){
+  // Для линейной текстуры отражения Three.js использует другой вариант шейдеров.
+  // Цель нужна лишь при запуске компиляции, до ожидания возвращаем экран.
+  function prepareReflection(eye){
+    const previous=renderer.getRenderTarget();
+    renderer.setRenderTarget(mirror.getRenderTarget());
+    try{return renderer.compileAsync(scene,eye);}
+    finally{renderer.setRenderTarget(previous);}
+  }
+  return {renderer,scene,room,inside,resize,prepareReflection,dispose(){
     mirror.dispose();
     const maps=new Set();
     scene.traverse(o=>{

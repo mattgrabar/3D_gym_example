@@ -396,6 +396,7 @@ async function start(){
   scene = await createScene($('scene'),{
     onSelect:select,onChange:change,onModeChange:showMode,
     onFirstFrame:()=>{$('progress').hidden=true;},
+    prepareTour:!admin,
     onHint:text=>$('sceneHint').textContent=text,
     onPause:flag=>{
       $('pause').hidden=!flag;

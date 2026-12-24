@@ -102,7 +102,7 @@ function createEquipmentCard(canvas,room,eye){
   return {update,hide,dispose(){card.remove();}};
 }
 
-export async function createScene(canvas,{onChange,onSelect,onModeChange,onPause,modelBytes,onHint,onFirstFrame}){
+export async function createScene(canvas,{onChange,onSelect,onModeChange,onPause,modelBytes,onHint,onFirstFrame,prepareTour=true}){
   const hall=await loadHall(canvas,equipment,modelBytes);
   const {scene,room,renderer}=hall;
   const eye=new T.PerspectiveCamera(67,1,.065,80);
@@ -285,8 +285,11 @@ export async function createScene(canvas,{onChange,onSelect,onModeChange,onPause
     }
   });
   listen(window,'keyup',e=>keys.delete(e.code));
+  let lastWidth=0,lastHeight=0,lastDpr=0;
   function resize(){
     const w=canvas.clientWidth,h=canvas.clientHeight;if(!w||!h)return;
+    if(w===lastWidth&&h===lastHeight&&window.devicePixelRatio===lastDpr)return;
+    lastWidth=w;lastHeight=h;lastDpr=window.devicePixelRatio;
     const ratio=w/h,wide=ratio>1.18;
     // На широком экране ограничиваем растяжение по краям при повороте.
     eye.fov=Math.min(67,T.MathUtils.radToDeg(2*Math.atan(Math.tan(T.MathUtils.degToRad(50))/ratio)));
@@ -297,6 +300,11 @@ export async function createScene(canvas,{onChange,onSelect,onModeChange,onPause
     plan.lookAt(0,0,0);plan.updateProjectionMatrix();plan.updateMatrixWorld();dirty=true;
   }
   const observer=new ResizeObserver(resize);observer.observe(canvas);resize();hall.inside(false);
+  // Компиляция идёт, пока виден индикатор загрузки. В редакторе достаточно плана.
+  if(renderer.extensions.has('KHR_parallel_shader_compile')){
+    await renderer.compileAsync(scene,plan);
+    if(prepareTour)await hall.prepareReflection(eye);
+  }
   function loop(now){
     raf=requestAnimationFrame(loop);
     // После потери фокуса или долгого кадра не отыгрываем пропущенный путь.
