@@ -2,7 +2,9 @@ import * as T from './vendor/three.module.min.js';
 import { loadHall } from './hall.js';
 import { spawn, fits, walkable, footprint } from './layout.js';
 
-const response=await fetch(new URL('./assets/equipment.json',import.meta.url));
+const equipmentUrl=new URL('./assets/equipment.json',import.meta.url);
+equipmentUrl.search=new URL(import.meta.url).search;
+const response=await fetch(equipmentUrl);
 if(!response.ok)throw new Error('Не удалось получить расстановку');
 const data=await response.json();
 const names=['Жим ногами','Скамья 1','Скамья 2','Скамья 3','Кроссовер','Верхняя тяга',
@@ -100,7 +102,7 @@ function createEquipmentCard(canvas,room,eye){
   return {update,hide,dispose(){card.remove();}};
 }
 
-export async function createScene(canvas,{onChange,onSelect,onModeChange,onPause,modelBytes,onHint}){
+export async function createScene(canvas,{onChange,onSelect,onModeChange,onPause,modelBytes,onHint,onFirstFrame}){
   const hall=await loadHall(canvas,equipment,modelBytes);
   const {scene,room,renderer}=hall;
   const eye=new T.PerspectiveCamera(67,1,.065,80);
@@ -316,6 +318,7 @@ export async function createScene(canvas,{onChange,onSelect,onModeChange,onPause
     }
     if(dirty){
       renderer.render(scene,mode==='overview'?plan:eye);
+      if(onFirstFrame){onFirstFrame();onFirstFrame=null;}
       infoCard.update(hintsEnabled&&mode==='tour'&&!edit&&!paused);dirty=false;
     }
   }

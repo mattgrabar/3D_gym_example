@@ -5,14 +5,19 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:,">
 <title>Виртуальный 3D-тур · Демо</title>
-<style id="pendingStyles">html{background:#101213}body{visibility:hidden}</style>
+<style id="pendingStyles">
+  html{background:#101213}body{visibility:hidden}
+  #progress{visibility:visible;position:fixed;inset:0;display:grid;place-items:center;color:#cdff59;font:14px Inter,Arial,sans-serif}
+</style>
 <script>
 (async function loadTour(){
   // Даже закэшированный HTML запрашивает версию текущей публикации.
   let version=Date.now().toString();
-  let modules=['app.js','store.js','scene.js','layout.js','hall.js','lighting.js',
+  const entryModules=['app.js','store.js','gym-config.js','invite-api.js','invite-config.js',
+    'scene.js','layout.js','hall.js','lighting.js',
     'vendor/three.module.min.js','vendor/Reflector.js','vendor/GLTFLoader.js',
     'vendor/BufferGeometryUtils.js','vendor/meshopt_decoder.module.js'].map(name=>'./'+name);
+  let modules=entryModules;
   try{
     const response=await fetch('./release.json?t='+version,{cache:'no-store',signal:AbortSignal.timeout(4000)});
     const release=await response.json();
@@ -33,15 +38,23 @@
     const el=document.createElement('link');
     el.rel=rel;
     el.href=asset(path);
+    if(rel==='preload'){
+      el.as='fetch';
+      el.crossOrigin='anonymous';
+    }
     if(rel==='stylesheet')el.onload=el.onerror=()=>document.getElementById('pendingStyles').remove();
     document.head.append(el);
   }
   link('stylesheet','./style.css');
-  for(const path of ['./hall.js','./scene.js','./vendor/three.module.min.js'])link('modulepreload',path);
+  // Те же URL и режим CORS, что у XHR и fetch. Браузер отдаст им уже начатые запросы.
+  link('preload','./assets/Gym.glb');
+  link('preload','./assets/equipment.json');
+  for(const path of entryModules)link('modulepreload',path);
   if(document.readyState==='loading')await new Promise(resolve=>document.addEventListener('DOMContentLoaded',resolve,{once:true}));
   const app=document.createElement('script');
   app.type='module';
   app.src=asset('./app.js');
+  app.onerror=()=>{document.getElementById('progress').textContent='Не удалось загрузить тур. Обновите страницу.';};
   document.head.append(app);
 })();
 </script>

@@ -250,10 +250,14 @@ async function recheckExpiry(generation=expiryGeneration){
     say(editing?'Доступ к редактору подтверждён.':notice);
   });
 }
-async function refresh({guestOnly=false}={}){
+async function readPublication(){
+  try{return {published:await store.loadPublished()};}
+  catch(failure){return {failure};}
+}
+async function refresh({guestOnly=false,publication=readPublication()}={}){
   const generation=stopExpiryCheck();
-  let published=null,saved=null,editor=null,failure=null;
-  try{published=await store.loadPublished();}catch(e){failure=e;}
+  const {published,failure:loadError}=await publication;
+  let saved=null,editor=null,failure=loadError;
   if(admin&&!guestOnly){
     try{
       editor=store.mode==='local'?{email:''}:await store.getEditor();
@@ -296,13 +300,16 @@ async function action(work) {
 function downloadModel(){
   return new Promise((resolve,reject)=>{
     const req=new XMLHttpRequest();
-    req.open('GET',new URL('./assets/Gym.glb',import.meta.url));
+    const url=new URL('./assets/Gym.glb',import.meta.url);
+    url.search=new URL(import.meta.url).search;
+    req.open('GET',url);
     req.responseType='arraybuffer';
     req.onprogress=e=>{
       const size=(e.loaded/1048576).toFixed(1).replace('.',',');
       $('progress').textContent='Загружаем модель · '+size+' МиБ';
     };
-    req.onerror=()=>reject(new Error('Ошибка сети при загрузке модели'));
+    req.timeout=120000;
+    req.onerror=req.ontimeout=()=>reject(new Error('Ошибка сети при загрузке модели'));
     req.onload=()=>{
       if(req.status!==200)return reject(new Error('Ошибка загрузки модели '+req.status));
       $('progress').textContent='Подготавливаем материалы…';
@@ -382,10 +389,13 @@ async function start(){
       try{localStorage.setItem('primeGym.equipmentHints',hints.checked?'on':'off');}catch{}
     });
   }
+  // Ошибку чтения обрабатываем сразу, даже если загрузка GLB ещё продолжается.
+  const publication=readPublication();
   const [{createScene,equipment,zones},modelBytes]=await Promise.all([import('./scene.js'),downloadModel()]);
   defaults = Object.fromEntries(equipment.map(({id,x,z,rotation=0}) => [id,{x,z,rotation}]));
   scene = await createScene($('scene'),{
     onSelect:select,onChange:change,onModeChange:showMode,
+    onFirstFrame:()=>{$('progress').hidden=true;},
     onHint:text=>$('sceneHint').textContent=text,
     onPause:flag=>{
       $('pause').hidden=!flag;
@@ -394,7 +404,6 @@ async function start(){
     modelBytes
   });
   if(hints)scene.setEquipmentHints?.(hints.checked);
-  $('progress').hidden=true;
   const panel=$('scene').closest('.viewport');
   $('expand').hidden=!(panel.requestFullscreen&&document.fullscreenEnabled);
   $('expand').onclick=async()=>{
@@ -685,7 +694,7 @@ async function start(){
     if(navigator.locks?.request)await navigator.locks.request('primeGym.hall12x20.publish',publish);
     else await publish();
   });
-  try { await refresh(); }
+  try { await refresh({publication}); }
   catch(e){
     if(admin) say(e?.message||'Хранилище недоступно.');
     else $('sceneHint').textContent='Хранилище недоступно. Показана исходная планировка.';
