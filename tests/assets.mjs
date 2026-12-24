@@ -52,15 +52,38 @@ assert.equal(createHash('sha256').update(readView(doc.bufferViews[photo.bufferVi
   'e8947e3d21e4b64a2b27a1f288f1639235f2b62c4259f2fc62ec58038023c121','Исходная панорама');
 await MeshoptDecoder.ready;
 let compressed=0;
-for(const v of doc.bufferViews){
+const filters=new Set();
+const decoded=[];
+for(const [index,v] of doc.bufferViews.entries()){
   const p=v.extensions?.EXT_meshopt_compression;
   if(!p)continue;
+  if(p.filter)filters.add(p.filter);
   const bytes=readView(p);
   assert.equal(bytes.length,p.byteLength);
   assert.equal(v.byteLength,p.count*p.byteStride);
   const raw=new Uint8Array(v.byteLength);
-  MeshoptDecoder.decodeGltfBuffer(raw,p.count,p.byteStride,bytes,p.mode);
+  MeshoptDecoder.decodeGltfBuffer(raw,p.count,p.byteStride,bytes,p.mode,p.filter);
+  decoded[index]=raw;
   compressed++;
+}
+assert(filters.has('OCTAHEDRAL')&&filters.has('EXPONENTIAL'));
+for(const mesh of doc.meshes)for(const p of mesh.primitives){
+  const pos=doc.accessors[p.attributes.POSITION];
+  const array=decoded[pos.bufferView];
+  const xyz=new Float32Array(array.buffer);
+  for(let i=0;i<xyz.length;i++){
+    assert(xyz[i]>=pos.min[i%3]&&xyz[i]<=pos.max[i%3],'Вершина за границами модели');
+  }
+  const material=doc.materials[p.material];
+  if(material.normalTexture||material.emissiveTexture||material.pbrMetallicRoughness?.baseColorTexture){
+    assert.equal(doc.accessors[p.attributes.TEXCOORD_0].count,pos.count);
+  }
+}
+const parts=group=>group.children.map(i=>doc.nodes[i].mesh);
+for(const family of ['Treadmill','Adjustable dumbbell bench','Power squat rack','Medicine ball storage']){
+  const copies=groups.filter(g=>g.extras.equipmentId.startsWith(family));
+  assert(copies.length>1);
+  for(const copy of copies.slice(1))assert.deepEqual(parts(copy),parts(copies[0]),family);
 }
 let triangles=0;
 for(const n of doc.nodes){
@@ -78,7 +101,7 @@ for(const n of doc.nodes){
     triangles+=doc.accessors[p.indices].count*count/3;
   }
 }
-assert.equal(triangles,316544);
+assert.equal(triangles,300076);
 assert.equal(doc.images.length,38);
 assert.equal(doc.materials.length,34);
 console.log('Групп',groups.length,'• треугольников',triangles,'• изображений',doc.images.length,'• декодировано блоков',compressed);
