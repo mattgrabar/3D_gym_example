@@ -6,7 +6,7 @@ const assert=require('node:assert/strict');
 async function check(browser,mobile,noHDR){
   const page=await browser.newPage({
     viewport:mobile?{width:852,height:393}:{width:1064,height:606},
-    hasTouch:mobile,isMobile:mobile,deviceScaleFactor:mobile?2:1
+    hasTouch:mobile,isMobile:mobile,deviceScaleFactor:mobile?3:1
   });
   const errors=[];
   page.on('pageerror',error=>errors.push(error.message));
@@ -91,16 +91,35 @@ async function check(browser,mobile,noHDR){
     expect(mirror.geometry.parameters.width===18.55,'Размер зеркала');
     if(noHDR)expect(target.texture.type===T.UnsignedByteType,'Нет запасного формата отражения');
     const resolution=renderer.getDrawingBufferSize(new T.Vector2());
-    const limit=navigator.maxTouchPoints>0?768:1440;
-    const scale=Math.min(1,limit/Math.max(resolution.x,resolution.y));
-    expect(target.width===Math.round(resolution.x*scale)&&target.height===Math.round(resolution.y*scale),'Сохранено разрешение отражения');
+    const touch=navigator.maxTouchPoints>0;
+    expect(renderer.getPixelRatio()===(touch?1.15:1),'Масштаб основного кадра');
+    expect(renderer.getContext().getContextAttributes().antialias,'Сглаживание основного кадра');
+    expect(target.texture.minFilter===T.LinearFilter&&target.texture.magFilter===T.LinearFilter,'Билинейная фильтрация');
+    function checkSize(w,h){
+      expect(target.width===w&&target.height===h,'Ожидалось '+w+' × '+h+', получено '+target.width+' × '+target.height);
+      const uniforms=mirror.material.uniforms;
+      expect(uniforms.texelSize.value.distanceTo(new T.Vector2(1/w,1/h))<1e-8,'Шаг текстуры');
+      if(touch){
+        const size=renderer.getDrawingBufferSize(new T.Vector2());
+        expect(uniforms.sampleOffset.value.distanceTo(new T.Vector2(.28/size.x,.28/size.y))<1e-8,'Шаг по экрану');
+      }
+    }
+    if(touch){
+      checkSize(1440,Math.round(1440*resolution.y/resolution.x));
+      const ratio=renderer.getPixelRatio(),size=renderer.getSize(new T.Vector2());
+      for(const [w,h,rw,rh] of [[781,386,1440,712],[720,356,1440,712],[400,500,800,1000],[900,900,1039,1039]]){
+        renderer.setDrawingBufferSize(w,h,1);
+        renderer.render(world,eye);checkSize(rw,rh);
+      }
+      renderer.setDrawingBufferSize(size.x,size.y,ratio);
+      renderer.render(world,eye);checkSize(1440,Math.round(1440*resolution.y/resolution.x));
+    }else checkSize(resolution.x,resolution.y);
     const sun=world.children.find(o=>o.isDirectionalLight);
     expect(sun.shadow.mapSize.x===(navigator.maxTouchPoints>0?1024:2048),'Сохранено разрешение теней');
     expect(target.samples===0&&!target.scissorTest,'Полный кадр отражения без частичного MSAA');
-    expect(mirror.material.uniforms.texelSize.value.distanceTo(new T.Vector2(1/target.width,1/target.height))<1e-8,'Субпиксельный фильтр соответствует текстуре');
     const draw=()=>{renderer.render(world,eye);return canvas.toDataURL();};
     for(const [x,y,z,yaw,pitch] of [
-      [-1.95,1.73,9.22,-.157,-.021],[1.95,1.6,.6,-Math.PI/2,-.08],
+      [1.8,1.65,.25,-1.17,-.126],[-1.95,1.73,9.22,-.157,-.021],[1.95,1.6,.6,-Math.PI/2,-.08],
       [2,1.66,-5.94,-2.25,-.033],[3.72,1.74,8.55,-.48,-.044],
       [2.17,1.16,4.05,-.735,-.372],[-2.04,1.72,3.68,-.179,-.033],
       [5.35,1.68,-3,-2.8,.04],[5.45,1.68,1,-.15,-.1]
@@ -187,7 +206,7 @@ async function check(browser,mobile,noHDR){
   },noHDR);
   assert.deepEqual(errors,[]);
   await page.close();
-  console.log('Камера, отражение с 8 ракурсов, перестановка и возврат',mobile?'• эмуляция касаний':'• ПК',noHDR?'• без HDR':'');
+  console.log('Камера, отражение с 9 ракурсов, перестановка и возврат',mobile?'• эмуляция касаний':'• ПК',noHDR?'• без HDR':'');
 }
 
 (async()=>{

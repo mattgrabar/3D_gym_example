@@ -6,6 +6,7 @@ import { MeshoptDecoder } from './vendor/meshopt_decoder.module.js';
 import { footprint } from './layout.js';
 
 const mobile = navigator.maxTouchPoints>0 || matchMedia('(pointer:coarse)').matches;
+const mobilePixelBudget=1080000;
 
 // В режиме прогулки повторяющиеся части рисуются вместе. В редакторе
 // активны исходные объекты, поэтому выбор и перемещение работают по ID.
@@ -284,7 +285,7 @@ function repairEntrance(architecture){
   architecture.add(surround);
 }
 // Отсекаем прямоугольник зеркала плоскостями камеры до деления на W.
-// Так и при взгляде вдоль стены не закрашиваем весь буфер отражения.
+// При взгляде вдоль стены пропускаем кадр только для полностью скрытого зеркала.
 function mirrorRegion(mirror){
   const vp=new T.Matrix4(),frustum=new T.Frustum();
   const corners=[0,1,3,2].map(i=>new T.Vector3()
@@ -322,22 +323,39 @@ function wallMirror(scene,renderer,hdr){
     textureWidth:1,textureHeight:1,multisample:0,clipBias:.001,color:0xf1f6f6,
     shader:{
       ...Reflector.ReflectorShader,
-      uniforms:{...Reflector.ReflectorShader.uniforms,texelSize:{value:new T.Vector2(1,1)}},
+      uniforms:{
+        ...Reflector.ReflectorShader.uniforms,
+        texelSize:{value:new T.Vector2(1,1)},
+        sampleOffset:{value:new T.Vector2()}
+      },
       fragmentShader:`
         uniform vec3 color;
         uniform sampler2D tDiffuse;
         uniform vec2 texelSize;
+        #ifdef MOBILE_MIRROR
+          uniform vec2 sampleOffset;
+          // Сжимаем яркость при усреднении, чтобы блик не заливал соседние точки.
+          vec3 sampleMirror(vec2 uv){
+            return sqrt(max(texture2D(tDiffuse,uv).rgb,vec3(0.)));
+          }
+        #endif
         varying vec4 vUv;
         void main(){
-          // У отражения есть небольшой субпиксельный фильтр, чтобы
-          // тонкие яркие линии и металлические блики не мерцали при движении.
           vec2 uv=clamp(vUv.xy/max(vUv.w,.00001),texelSize*.5,1.-texelSize*.5);
-          vec2 d=texelSize*.45;
-          vec3 reflection=texture2D(tDiffuse,uv).rgb*.60;
-          reflection+=texture2D(tDiffuse,uv+vec2(d.x,d.y)).rgb*.10;
-          reflection+=texture2D(tDiffuse,uv+vec2(d.x,-d.y)).rgb*.10;
-          reflection+=texture2D(tDiffuse,uv+vec2(-d.x,d.y)).rgb*.10;
-          reflection+=texture2D(tDiffuse,uv-d).rgb*.10;
+          #ifdef MOBILE_MIRROR
+            vec2 d=sampleOffset;
+            vec2 e=vec2(d.x,-d.y);
+            vec3 mean=(sampleMirror(uv+d)+sampleMirror(uv-d)
+                      +sampleMirror(uv+e)+sampleMirror(uv-e))*.25;
+            vec3 reflection=mean*mean;
+          #else
+            vec2 d=texelSize*.45;
+            vec3 reflection=texture2D(tDiffuse,uv).rgb*.60;
+            reflection+=texture2D(tDiffuse,uv+vec2(d.x,d.y)).rgb*.10;
+            reflection+=texture2D(tDiffuse,uv+vec2(d.x,-d.y)).rgb*.10;
+            reflection+=texture2D(tDiffuse,uv+vec2(-d.x,d.y)).rgb*.10;
+            reflection+=texture2D(tDiffuse,uv-d).rgb*.10;
+          #endif
           gl_FragColor=vec4(reflection*color,1.);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
@@ -345,6 +363,7 @@ function wallMirror(scene,renderer,hdr){
     }
   });
   mirror.position.set(5.8425,1.86,0);mirror.rotation.y=-Math.PI/2;
+  if(mobile)mirror.material.defines.MOBILE_MIRROR=1;
   const target=mirror.getRenderTarget();
   if(!hdr)target.texture.type=T.UnsignedByteType;
   target.scissorTest=false;
@@ -354,10 +373,14 @@ function wallMirror(scene,renderer,hdr){
   mirror.updateMatrixWorld();
   const visible=mirrorRegion(mirror);
   mirror.onBeforeRender=function(r,world,camera,...args){
-    if(!camera.isPerspectiveCamera)return;
+    if(!camera.isPerspectiveCamera||!visible(camera))return;
     r.getDrawingBufferSize(size);
-    const scale=Math.min(1,(mobile?768:1440)/Math.max(size.x,size.y));
-    if(!visible(camera))return;
+    // На телефоне рисуем до 2× по каждой оси. На почти квадратном экране
+    // ограничиваем также площадь, чтобы не выделять текстуру 1440 × 1440.
+    const limit=1440/Math.max(size.x,size.y);
+    const scale=mobile?Math.min(2,limit,Math.sqrt(mobilePixelBudget/(size.x*size.y))):Math.min(1,limit);
+    // Шаг в долях экранного пикселя, даже когда размер текстуры уже достиг предела.
+    if(mobile)mirror.material.uniforms.sampleOffset.value.set(.28/size.x,.28/size.y);
     const w=Math.max(1,Math.round(size.x*scale)),h=Math.max(1,Math.round(size.y*scale));
     if(w!==target.width||h!==target.height){
       target.setSize(w,h);
@@ -379,7 +402,7 @@ export async function loadHall(canvas,equipment,modelBytes){
   const hdr=renderer.extensions.has('EXT_color_buffer_float')||renderer.extensions.has('EXT_color_buffer_half_float');
   function resize(w,h){
     // Стабильная сетка пикселей при движении, в том числе на экранах с высоким DPR.
-    const budget=mobile?1080000:3686400;
+    const budget=mobile?mobilePixelBudget:3686400;
     const ratio=Math.min(window.devicePixelRatio,mobile?1.15:1.55,Math.sqrt(budget/(w*h)));
     renderer.setDrawingBufferSize(w,h,ratio);
   }
