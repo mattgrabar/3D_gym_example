@@ -389,12 +389,14 @@ async function start(){
       try{localStorage.setItem('primeGym.equipmentHints',hints.checked?'on':'off');}catch{}
     });
   }
+  const stick=$('stick'),thumb=stick.firstElementChild;
+  let finger=null;
   // Ошибку чтения обрабатываем сразу, даже если загрузка GLB ещё продолжается.
   const publication=readPublication();
   const [{createScene,equipment,zones},modelBytes]=await Promise.all([import('./scene.js'),downloadModel()]);
   defaults = Object.fromEntries(equipment.map(({id,x,z,rotation=0}) => [id,{x,z,rotation}]));
   scene = await createScene($('scene'),{
-    onSelect:select,onChange:change,onModeChange:showMode,
+    onSelect:select,onChange:change,onModeChange:mode=>{resetStick();showMode(mode);},
     onFirstFrame:()=>{$('progress').hidden=true;},
     prepareTour:!admin,
     onHint:text=>$('sceneHint').textContent=text,
@@ -459,9 +461,8 @@ async function start(){
   }));
   $('overview').onclick=()=>{scene.setMode('overview');showMode('overview');};
   $('firstPerson').onclick=event=>enterTour(zones[0].id,event);
-  const stick=$('stick'),thumb=stick.firstElementChild;
-  let finger=null;
   function resetStick(){
+    if(finger===null)return;
     finger=null;thumb.style.transform='';scene.setControls(0,0);
   }
   function steer(e){
@@ -473,14 +474,28 @@ async function start(){
     scene.setControls(x/scale,z/scale);
   }
   stick.onpointerdown=e=>{
-    if(finger!==null)return;
-    finger=e.pointerId;stick.setPointerCapture(finger);steer(e);
+    if(finger!==null){
+      // Новое первое касание означает, что предыдущий жест уже закончился.
+      if(e.pointerType!=='touch'||!e.isPrimary)return;
+      resetStick();
+    }
+    try{stick.setPointerCapture(e.pointerId);}catch{return;}
+    finger=e.pointerId;steer(e);
   };
   stick.onpointermove=steer;
   for(const name of ['pointerup','pointercancel','lostpointercapture']){
-    stick.addEventListener(name,e=>{if(finger===e.pointerId)resetStick();});
+    window.addEventListener(name,e=>{if(finger===e.pointerId)resetStick();},true);
   }
-  window.addEventListener('blur',resetStick);
+  // В Safari touchend может остаться единственным сигналом отпускания.
+  // Палец, который поворачивает камеру на canvas, не управляет джойстиком.
+  for(const name of ['touchend','touchcancel']){
+    window.addEventListener(name,e=>{
+      if(finger!==null&&!Array.from(e.touches).some(t=>t.target===stick))resetStick();
+    },{capture:true,passive:true});
+  }
+  for(const name of ['blur','pagehide','orientationchange'])window.addEventListener(name,resetStick);
+  document.addEventListener('visibilitychange',resetStick);
+  document.addEventListener('fullscreenchange',resetStick);
   $('loginModeLabel').hidden=!invitesEnabled||!shared;
   $('loginMode').onchange=setLoginMode;setLoginMode();
   $('inviteCreateForm').onsubmit=event=>{

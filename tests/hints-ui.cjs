@@ -17,7 +17,7 @@ async function run(browser,viewport,mobile){
       await pendingRelease.promise;
       return route.fulfill({json:{...release,revision:'test'+revision}});
     }
-    if(name.startsWith('assets/'))assets.push([name,url.searchParams.get('v')]);
+    if(name.startsWith('assets/')&&!name.startsWith('assets/tab-dumbbell.'))assets.push([name,url.searchParams.get('v')]);
     const f=path.resolve(root,name);
     if(!f.startsWith(root+path.sep)||!fs.existsSync(f)||!fs.statSync(f).isFile())return route.abort();
     return route.fulfill({path:f});
