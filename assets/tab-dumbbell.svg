@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <style>
+    .dumbbell { fill: #000; }
+    @media (prefers-color-scheme: dark) {
+      .dumbbell { fill: #fff; }
+    }
+  </style>
+  <mask id="silhouette" x="0" y="0" width="64" height="64" maskUnits="userSpaceOnUse" mask-type="alpha">
+    <image width="64" height="64" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAJHSURBVHhe7ZrPahRBEIe/SFQSom8ggvGSQMhBRG968uJBRVDyADEgRN8ip3iQgHcPevC/J0VEL0ZIboH4JIIeTEwoqIahtrZn0O3M7k598GOX6d6q7d9s9/TULARBEARBEARBEARB0JAJ4D7wEngCLNoOhZkEHmr+DWDedijJMeAtcFDRb+Cq7ViI48BHk/8ncMl2LMWSSZ70Q79caZad3KJtPTnFee4kT5qznQtgf31Jf4GztnMJ3jvJky7bzgX47ORNWrCd/wcJtgasm/nd7wyIjmIefnLyWgNkkbwHPAZWgSkTo5aLwC8T/I62DbMB6Wrwyhz/ApwwcbI8dYJvadtrpy2pbQNkDTjnHBddsYFyePN8V9usu1W1bcAZ/fXa46JbNlCON06AHW0bdgMuOMdFN2ygHJ00YBqY0ffjaMBN/byMUcbaw6bOc9nnv3ACNDHgKO4JPjh5k3IGXNexyRi/26DCH+14CnjmBGhiwG1gFjhfSBL7m5M3KWfANT378l7G2oPcUOwDp2sMkDsw25a0p8HltYQktmx5bd6kOgPk5MrnZaw9DMKAthUGhAFhQLsGpIXKLl6DUtFFsOllMGfASF8Gm26EcgaM9Eao6VY4Z8BIb4WrjKMBtTdDVTpvQK4gMuwGDKQgkiuJ5W6G2jZgYCUxryh6V9u86ZHUtgH9iqJfgZMmTi2pLP7IlMWH2YBqWXxFy+IP/qUsnuOdkzhprB6M9MPbJSZ14tFY5x+Odv7xuNDpP0gEQRAEQRAEQRAEwYhzCPsBaBXYS5w5AAAAAElFTkSuQmCC"/>
+  </mask>
+  <rect class="dumbbell" width="64" height="64" mask="url(#silhouette)"/>
+</svg>
