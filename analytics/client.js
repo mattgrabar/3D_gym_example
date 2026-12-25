@@ -7,14 +7,6 @@
   const optout = "matt.analytics.optout";
   const sessionKey = "matt.analytics.session";
   const protectedMode = navigator.doNotTrack === "1" || navigator.globalPrivacyControl === true;
-  const footer = document.querySelector("footer");
-  if (footer) {
-    const notice = document.createElement("small");
-    notice.className = "analytics-notice";
-    notice.style.cssText = "display:block;flex-basis:100%;max-width:100%;opacity:.8;font-size:12px;line-height:1.5;margin-top:8px";
-    notice.textContent = "Обезличенная статистика посещений: просмотры, сеансы, тип устройства, источник перехода и активное время. Для отказа добавьте ?analytics=off к адресу сайта.";
-    footer.append(notice);
-  }
   // Honor previous device choices and allow a direct, non-interactive opt-out URL.
   if (new URLSearchParams(location.search).get("analytics") === "off") {
     try {
