@@ -9,6 +9,13 @@
   const protectedMode = navigator.doNotTrack === "1" || navigator.globalPrivacyControl === true;
   const footer = document.querySelector("footer");
   if (footer) {
+    const panel = document.createElement("details");
+    panel.className = "analytics-privacy";
+    panel.style.cssText = "display:block;flex-basis:100%;max-width:100%;font-size:12px;line-height:1.5;margin-top:8px";
+    const summary = document.createElement("summary");
+    summary.textContent = "Конфиденциальность";
+    summary.style.cssText = "cursor:pointer;opacity:.8";
+    panel.append(summary);
     const notice = document.createElement("small");
     notice.className = "analytics-notice";
     notice.style.cssText = "display:block;flex-basis:100%;max-width:100%;opacity:.8;font-size:12px;line-height:1.5;margin-top:8px";
@@ -36,7 +43,8 @@
     });
     refreshToggle();
     notice.append(toggle);
-    footer.append(notice);
+    panel.append(notice);
+    footer.append(panel);
   }
   if (protectedMode) return;
   let session;
